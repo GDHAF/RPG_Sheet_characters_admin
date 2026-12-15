@@ -2,10 +2,12 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
-using MySqlConnector;
+using Npgsql;
+using NpgsqlTypes;
+using System.Data;
 using System.Text.Json;
+using RPG_Sheet_characters_admin.Helpers;
 using RPG_Sheet_characters_admin.Models;
-using System.ComponentModel;
 
 namespace RPG_Sheet_characters_admin.Controllers
 {
@@ -38,12 +40,12 @@ namespace RPG_Sheet_characters_admin.Controllers
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
 
-                    comando.CommandText = "sp_listar_agentes";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "SELECT id, nome, cod_agente, patente, estatus, image_name, image_data FROM fn_listar_agentes(@p_jogador);";
+                    comando.CommandType = CommandType.Text;
                     comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
-                    comando.Parameters.Add(new MySqlParameter("@p_jogador", User.Identity?.Name ?? String.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_jogador", NpgsqlDbType.Varchar, User.Identity?.Name ?? string.Empty));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                     {
                         await comando.Connection.OpenAsync();
                     }
@@ -55,7 +57,7 @@ namespace RPG_Sheet_characters_admin.Controllers
                             var agente = new CriarFichaModel
                             {
                                 Id = reader.GetInt32(reader.GetOrdinal("id")),
-                                Nome = reader.IsDBNull(reader.GetOrdinal("nome")) ? null : reader.GetString(reader.GetOrdinal("nome")),
+                                Nome = reader.IsDBNull(reader.GetOrdinal("nome")) ? string.Empty : reader.GetString(reader.GetOrdinal("nome")),
                                 Cod_Agente = reader.IsDBNull(reader.GetOrdinal("cod_agente")) ? null : reader.GetString(reader.GetOrdinal("cod_agente")),
                                 Patente = reader.IsDBNull(reader.GetOrdinal("patente")) ? null : reader.GetString(reader.GetOrdinal("patente")),
                                 Status = reader.IsDBNull(reader.GetOrdinal("estatus")) ? null : reader.GetString(reader.GetOrdinal("estatus")),
@@ -94,281 +96,164 @@ namespace RPG_Sheet_characters_admin.Controllers
             {
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    comando.CommandText = "sp_buscar_personagem";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "SELECT fn_buscar_personagem(@p_id_personagem)::text;";
+                    comando.CommandType = CommandType.Text;
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, id));
 
-                    comando.Transaction =
-                        _context.Database.CurrentTransaction?.GetDbTransaction();
-
-                    comando.Parameters.Add(new MySqlParameter("@p_id_personagem", id));
-
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                     {
                         await comando.Connection.OpenAsync();
                     }
 
-                    using (var reader = await comando.ExecuteReaderAsync())
+                    var jsonResult = await comando.ExecuteScalarAsync() as string;
+                    if (string.IsNullOrWhiteSpace(jsonResult))
                     {
-                        // ============================================================
-                        // 1. DADOS PRINCIPAIS + PERSONAGEM_INFO
-                        // ============================================================
+                        return NotFound();
+                    }
 
-                        if (!await reader.ReadAsync())
+                    using var doc = JsonDocument.Parse(jsonResult);
+                    var root = doc.RootElement;
+
+                    // ============================================================
+                    // 1. DADOS PRINCIPAIS + PERSONAGEM_INFO
+                    // ============================================================
+                    if (!root.TryGetProperty("personagem", out var pEl) || pEl.ValueKind != JsonValueKind.Object)
+                    {
+                        return NotFound();
+                    }
+
+                    model.Id = GetInt(pEl, "id");
+                    model.Jogador = GetString(pEl, "jogador");
+                    model.Cod_Agente = GetString(pEl, "cod_agente");
+                    model.Nome = GetString(pEl, "nome") ?? string.Empty;
+                    model.Nivel_Fis = GetInt(pEl, "nivel_fisico");
+                    model.Nivel_Psi = GetInt(pEl, "nivel_psi");
+                    model.Origem = GetString(pEl, "origem");
+                    model.Idade = GetInt(pEl, "idade");
+                    model.Classe = GetString(pEl, "classe");
+                    model.Patente = GetString(pEl, "patente");
+                    model.Equipe = GetString(pEl, "equipe");
+                    model.Status = GetString(pEl, "estatus");
+                    model.Descricao = GetString(pEl, "descricao");
+                    model.Historia = GetString(pEl, "historia");
+                    model.Notes = GetString(pEl, "notes");
+                    model.Infracoes = GetString(pEl, "infra");
+                    model.Armadura = GetString(pEl, "armadura");
+                    model.Arma = GetString(pEl, "arma");
+                    model.Def_arma = GetInt(pEl, "def_arma");
+                    model.Alcance = GetInt(pEl, "alcance");
+                    model.Esquivar = GetString(pEl, "esquivar");
+                    model.Atacar = GetString(pEl, "atacar");
+                    model.Interromper = GetString(pEl, "interromper");
+                    model.Dano = GetString(pEl, "dano");
+                    model.Oficio = GetString(pEl, "oficios");
+                    model.Proficiencia = GetString(pEl, "proficiencias");
+                    model.Image_Name = GetString(pEl, "image_name");
+
+                    var imageBase64 = GetString(pEl, "image_data_base64");
+                    model.Image_Data = string.IsNullOrWhiteSpace(imageBase64)
+                        ? null
+                        : Convert.FromBase64String(imageBase64);
+
+                    // ============================================================
+                    // 2. ATRIBUTOS
+                    // ============================================================
+                    foreach (var el in GetArray(root, "atributos"))
+                    {
+                        model.Atributos.Add(new AtributoFormItem
                         {
-                            return NotFound();
-                        }
+                            Atributo = GetString(el, "atributo"),
+                            Pontos = GetInt(el, "pontos")
+                        });
+                    }
 
-                        model.Id = reader.IsDBNull(reader.GetOrdinal("id")) ? null : reader.GetInt32(reader.GetOrdinal("id"));
-
-                        model.Jogador = reader.IsDBNull(reader.GetOrdinal("jogador")) ? null : reader.GetString(reader.GetOrdinal("jogador"));
-
-                        model.Cod_Agente = reader.IsDBNull(reader.GetOrdinal("cod_agente")) ? null : reader.GetString(reader.GetOrdinal("cod_agente"));
-
-                        model.Nome = reader.IsDBNull(reader.GetOrdinal("nome")) ? string.Empty : reader.GetString(reader.GetOrdinal("nome"));
-
-                        model.Nivel_Fis = reader.IsDBNull(reader.GetOrdinal("nivel_fisico")) ? null : reader.GetInt32(reader.GetOrdinal("nivel_fisico"));
-
-                        model.Nivel_Psi = reader.IsDBNull(reader.GetOrdinal("nivel_psi")) ? null : reader.GetInt32(reader.GetOrdinal("nivel_psi"));
-
-                        model.Origem = reader.IsDBNull(reader.GetOrdinal("origem")) ? null : reader.GetString(reader.GetOrdinal("origem"));
-
-                        model.Idade = reader.IsDBNull(reader.GetOrdinal("idade")) ? null : reader.GetInt32(reader.GetOrdinal("idade"));
-
-                        model.Classe = reader.IsDBNull(reader.GetOrdinal("classe")) ? null : reader.GetString(reader.GetOrdinal("classe"));
-
-                        model.Patente = reader.IsDBNull(reader.GetOrdinal("patente")) ? null : reader.GetString(reader.GetOrdinal("patente"));
-
-                        model.Equipe = reader.IsDBNull(reader.GetOrdinal("equipe")) ? null : reader.GetString(reader.GetOrdinal("equipe"));
-
-                        model.Status = reader.IsDBNull(reader.GetOrdinal("estatus")) ? null : reader.GetString(reader.GetOrdinal("estatus"));
-
-                        model.Descricao = reader.IsDBNull(reader.GetOrdinal("descricao")) ? null : reader.GetString(reader.GetOrdinal("descricao"));
-
-                        model.Historia = reader.IsDBNull(reader.GetOrdinal("historia")) ? null : reader.GetString(reader.GetOrdinal("historia"));
-
-                        model.Notes = reader.IsDBNull(reader.GetOrdinal("notes")) ? null : reader.GetString(reader.GetOrdinal("notes"));
-
-                        model.Infracoes = reader.IsDBNull(reader.GetOrdinal("infra")) ? null : reader.GetString(reader.GetOrdinal("infra"));
-
-                        model.Armadura = reader.IsDBNull(reader.GetOrdinal("armadura")) ? null : reader.GetString(reader.GetOrdinal("armadura"));
-
-                        model.Arma = reader.IsDBNull(reader.GetOrdinal("arma")) ? null : reader.GetString(reader.GetOrdinal("arma"));
-
-                        model.Def_arma = reader.IsDBNull(reader.GetOrdinal("def_arma")) ? null : reader.GetInt32(reader.GetOrdinal("def_arma"));
-
-                        model.Alcance = reader.IsDBNull(reader.GetOrdinal("alcance")) ? null : reader.GetInt32(reader.GetOrdinal("alcance"));
-
-                        model.Esquivar = reader.IsDBNull(reader.GetOrdinal("esquivar")) ? null : reader.GetString(reader.GetOrdinal("esquivar"));
-
-                        model.Atacar = reader.IsDBNull(reader.GetOrdinal("atacar")) ? null : reader.GetString(reader.GetOrdinal("atacar"));
-
-                        model.Interromper = reader.IsDBNull(reader.GetOrdinal("interromper")) ? null : reader.GetString(reader.GetOrdinal("interromper"));
-
-                        model.Dano = reader.IsDBNull(reader.GetOrdinal("dano")) ? null : reader.GetString(reader.GetOrdinal("dano"));
-
-                        model.Oficio = reader.IsDBNull(reader.GetOrdinal("oficios")) ? null : reader.GetString(reader.GetOrdinal("oficios"));
-
-                        model.Proficiencia = reader.IsDBNull(reader.GetOrdinal("proficiencias")) ? null : reader.GetString(reader.GetOrdinal("proficiencias"));
-
-                        model.Image_Name = reader.IsDBNull(reader.GetOrdinal("image_name")) ? null : reader.GetString(reader.GetOrdinal("image_name"));
-
-                        model.Image_Data = reader.IsDBNull(reader.GetOrdinal("image_data")) ? null : (byte[])reader["image_data"];
-
-
-                        // ============================================================
-                        // 2. ATRIBUTOS
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
+                    // ============================================================
+                    // 3. RECURSOS VITAIS
+                    // ============================================================
+                    foreach (var el in GetArray(root, "recursos_vitais"))
+                    {
+                        model.Recursos.Add(new RecursoFormItem
                         {
-                            var atributo = new AtributoFormItem
-                            {
-                                Atributo = reader.IsDBNull(reader.GetOrdinal("atributo")) ? null : reader.GetString(reader.GetOrdinal("atributo")),
+                            TipoRecurso = GetString(el, "tipo_recurso"),
+                            Maximo = GetInt(el, "maximo"),
+                            Atual = GetInt(el, "atual")
+                        });
+                    }
 
-                                Pontos = reader.IsDBNull(reader.GetOrdinal("pontos")) ? null : reader.GetInt32(reader.GetOrdinal("pontos"))
-                            };
-
-                            model.Atributos.Add(atributo);
-                        }
-
-
-                        // ============================================================
-                        // 3. RECURSOS VITAIS
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
+                    // ============================================================
+                    // 4. ATAQUES
+                    // ============================================================
+                    foreach (var el in GetArray(root, "ataques"))
+                    {
+                        model.Ataques.Add(new AtaquesFormItem
                         {
-                            var recurso = new RecursoFormItem
-                            {
-                                TipoRecurso = reader.IsDBNull(reader.GetOrdinal("tipo_recurso")) ? null : reader.GetString(reader.GetOrdinal("tipo_recurso")),
+                            Categoria = GetString(el, "categoria"),
+                            Tipo = GetString(el, "tipo"),
+                            Bonus = GetInt(el, "bonus"),
+                            Extra = GetString(el, "extra")
+                        });
+                    }
 
-                                Maximo = reader.IsDBNull(reader.GetOrdinal("maximo")) ? null : reader.GetInt32(reader.GetOrdinal("maximo")),
-                                
-                                Atual = reader.IsDBNull(reader.GetOrdinal("atual")) ? null : reader.GetInt32(reader.GetOrdinal("atual"))
-                            };
-
-                            model.Recursos.Add(recurso);
-                        }
-
-
-                        // ============================================================
-                        // 4. ATAQUES
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
+                    // ============================================================
+                    // 5. PERÍCIAS
+                    // ============================================================
+                    foreach (var el in GetArray(root, "pericias"))
+                    {
+                        model.Pericias.Add(new PericiaFormItem
                         {
-                            var ataque = new AtaquesFormItem
-                            {
-                                Categoria = reader.IsDBNull(reader.GetOrdinal("categoria")) ? null : reader.GetString(reader.GetOrdinal("categoria")),
+                            Pericia = GetString(el, "pericia"),
+                            Outros = GetInt(el, "outros"),
+                            Treinado = GetBool(el, "treinado")
+                        });
+                    }
 
-                                Tipo = reader.IsDBNull(reader.GetOrdinal("tipo")) ? null : reader.GetString(reader.GetOrdinal("tipo")),
-
-                                Bonus = reader.IsDBNull(reader.GetOrdinal("bonus")) ? null : reader.GetInt32(reader.GetOrdinal("bonus")),
-
-                                Extra = reader.IsDBNull(reader.GetOrdinal("extra")) ? null : reader.GetString(reader.GetOrdinal("extra"))
-                            };
-
-                            model.Ataques.Add(ataque);
-                        }
-
-
-                        // ============================================================
-                        // 5. PERÍCIAS
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
+                    // ============================================================
+                    // 6. EMOÇÕES
+                    // ============================================================
+                    foreach (var el in GetArray(root, "emocoes"))
+                    {
+                        model.Emocoes.Add(new EmocoesFormItem
                         {
-                            var pericia = new PericiaFormItem
-                            {
-                                Pericia = reader.IsDBNull(reader.GetOrdinal("pericia")) ? null : reader.GetString(reader.GetOrdinal("pericia")),
+                            Emocao = GetString(el, "emocao"),
+                            Ranking = GetString(el, "ranking")
+                        });
+                    }
 
-                                Outros = reader.IsDBNull(reader.GetOrdinal("outros")) ? null : reader.GetInt32(reader.GetOrdinal("outros")),
+                    // ============================================================
+                    // 7 e 8. INVENTÁRIO E EQUIPAMENTOS
+                    // ============================================================
+                    AddItensFromArray(root, "inventario", model.Itens);
+                    AddItensFromArray(root, "equipamentos", model.Itens);
 
-                                Treinado = reader.IsDBNull(reader.GetOrdinal("treinado")) ? null : reader.GetBoolean(reader.GetOrdinal("treinado"))
-                            };
-
-                            model.Pericias.Add(pericia);
-                        }
-
-
-                        // ============================================================
-                        // 6. EMOÇÕES
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
+                    // ============================================================
+                    // 9. SANIDADE / SITUAÇÕES
+                    // ============================================================
+                    foreach (var el in GetArray(root, "sanidade"))
+                    {
+                        model.Sanidades.Add(new SituacoesFormItem
                         {
-                            var emocao = new EmocoesFormItem
-                            {
-                                Emocao = reader.IsDBNull(reader.GetOrdinal("emocao")) ? null : reader.GetString(reader.GetOrdinal("emocao")),
+                            Situacao = GetString(el, "situacao"),
+                            Nivel = GetString(el, "nivel")
+                        });
+                    }
 
-                                Ranking = reader.IsDBNull(reader.GetOrdinal("ranking")) ? null : reader.GetString(reader.GetOrdinal("ranking"))
-                            };
-
-                            model.Emocoes.Add(emocao);
-                        }
-
-
-                        // ============================================================
-                        // 7. INVENTÁRIO
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
+                    // ============================================================
+                    // 10. HABILIDADES
+                    // ============================================================
+                    foreach (var el in GetArray(root, "habilidades"))
+                    {
+                        model.Habilidades.Add(new HabilidadeFormItem
                         {
-                            var item = new ItensFormItem
-                            {
-                                Id = reader.IsDBNull(reader.GetOrdinal("id_item")) ? 0 : reader.GetInt32(reader.GetOrdinal("id_item")),
-                                Tipo = reader.IsDBNull(reader.GetOrdinal("tipo")) ? null : reader.GetString(reader.GetOrdinal("tipo")),
-
-                                Item = reader.IsDBNull(reader.GetOrdinal("item")) ? null : reader.GetString(reader.GetOrdinal("item")),
-
-                                Qtd = reader.IsDBNull(reader.GetOrdinal("qtd")) ? null : reader.GetInt32(reader.GetOrdinal("qtd"))
-                            };
-
-                            model.Itens.Add(item);
-                        }
-
-
-                        // ============================================================
-                        // 8. EQUIPAMENTOS
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
-                        {
-                            var item = new ItensFormItem
-                            {
-                                Id = reader.IsDBNull(reader.GetOrdinal("id_item")) ? 0 : reader.GetInt32(reader.GetOrdinal("id_item")),
-                                Tipo = reader.IsDBNull(reader.GetOrdinal("tipo")) ? null : reader.GetString(reader.GetOrdinal("tipo")),
-
-                                Item = reader.IsDBNull(reader.GetOrdinal("item")) ? null : reader.GetString(reader.GetOrdinal("item")),
-
-                                Qtd = reader.IsDBNull(reader.GetOrdinal("qtd")) ? null : reader.GetInt32(reader.GetOrdinal("qtd"))
-                            };
-
-                            model.Itens.Add(item);
-                        }
-
-
-                        // ============================================================
-                        // 9. SANIDADE / SITUAÇÕES
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
-                        {
-                            var sanidade = new SituacoesFormItem
-                            {
-                                Situacao = reader.IsDBNull(reader.GetOrdinal("situacao")) ? null : reader.GetString(reader.GetOrdinal("situacao")),
-
-                                Nivel = reader.IsDBNull(reader.GetOrdinal("nivel")) ? null : reader.GetString(reader.GetOrdinal("nivel"))
-                            };
-
-                            model.Sanidades.Add(sanidade);
-                        }
-
-
-                        // ============================================================
-                        // 10. HABILIDADES
-                        // ============================================================
-
-                        await reader.NextResultAsync();
-
-                        while (await reader.ReadAsync())
-                        {
-                            var habilidade = new HabilidadeFormItem
-                            {
-                                Id = reader.IsDBNull(reader.GetOrdinal("id_hability")) ? 0 : reader.GetInt32(reader.GetOrdinal("id_hability")),
-                                Habilidade = reader.IsDBNull(reader.GetOrdinal("habilidade")) ? null : reader.GetString(reader.GetOrdinal("habilidade")),
-
-                                Custo = reader.IsDBNull(reader.GetOrdinal("custo")) ? null : reader.GetInt32(reader.GetOrdinal("custo")),
-
-                                Alcance = reader.IsDBNull(reader.GetOrdinal("alcance")) ? null : reader.GetInt32(reader.GetOrdinal("alcance")),
-
-                                Aprimorado = reader.IsDBNull(reader.GetOrdinal("aprimorar")) ? null : reader.GetBoolean(reader.GetOrdinal("aprimorar")),
-
-                                Efeito = reader.IsDBNull(reader.GetOrdinal("efeito")) ? null : reader.GetString(reader.GetOrdinal("efeito")),
-
-                                Arma = reader.IsDBNull(reader.GetOrdinal("arma")) ? null : reader.GetBoolean(reader.GetOrdinal("arma")),
-
-                                Acao = reader.IsDBNull(reader.GetOrdinal("acao")) ? null : reader.GetBoolean(reader.GetOrdinal("acao"))
-                            };
-
-                            model.Habilidades.Add(habilidade);
-                        }
+                            Id = GetInt(el, "id_hability") ?? 0,
+                            Habilidade = GetString(el, "habilidade"),
+                            Custo = GetInt(el, "custo"),
+                            Alcance = GetInt(el, "alcance"),
+                            Aprimorado = GetBool(el, "aprimorar"),
+                            Efeito = GetString(el, "efeito"),
+                            Arma = GetBool(el, "arma"),
+                            Acao = GetBool(el, "acao")
+                        });
                     }
                 }
             }
@@ -414,79 +299,86 @@ namespace RPG_Sheet_characters_admin.Controllers
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
 
-                    comando.CommandText = "sp_atualizar_personagem";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText =
+                        "CALL sp_atualizar_personagem(" +
+                        "@p_id_personagem, @p_nome, @p_cod_agente, @p_nivel_fis, @p_nivel_psi, " +
+                        "@p_origem, @p_idade, @p_classe, @p_patente, @p_equipe, @p_estatus, " +
+                        "@p_descricao, @p_historia, @p_notes, @p_infra, @p_armadura, @p_arma, " +
+                        "@p_def_arma, @p_alcance, @p_esquivar, @p_atacar, @p_interromper, @p_dano, " +
+                        "@p_oficios, @p_proficiencias, @p_image_name, @p_image_data, " +
+                        "@p_pericias, @p_recursos_vitais, @p_atributos, @p_ataques, @p_emocoes, @p_sanidade)";
+                    comando.CommandType = CommandType.Text;
                     comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
                     // Parâmetros Básicos
-                    comando.Parameters.Add(new MySqlParameter("@p_id_personagem", model.Id));
-                    comando.Parameters.Add(new MySqlParameter("@p_nome", model.Nome));
-                    comando.Parameters.Add(new MySqlParameter("@p_cod_agente", model.Cod_Agente));
-                    comando.Parameters.Add(new MySqlParameter("@p_nivel_fis", model.Nivel_Fis));
-                    comando.Parameters.Add(new MySqlParameter("@p_nivel_psi", model.Nivel_Psi));
-                    comando.Parameters.Add(new MySqlParameter("@p_origem", model.Origem));
-                    comando.Parameters.Add(new MySqlParameter("@p_idade", model.Idade));
-                    comando.Parameters.Add(new MySqlParameter("@p_classe", model.Classe));
-                    comando.Parameters.Add(new MySqlParameter("@p_patente", model.Patente));
-                    comando.Parameters.Add(new MySqlParameter("@p_equipe", model.Equipe));
-                    comando.Parameters.Add(new MySqlParameter("@p_estatus", model.Status));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, model.Id));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_nome", NpgsqlDbType.Varchar, model.Nome));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_cod_agente", NpgsqlDbType.Varchar, model.Cod_Agente));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_nivel_fis", NpgsqlDbType.Integer, model.Nivel_Fis));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_nivel_psi", NpgsqlDbType.Integer, model.Nivel_Psi));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_origem", NpgsqlDbType.Varchar, model.Origem));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_idade", NpgsqlDbType.Integer, model.Idade));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_classe", NpgsqlDbType.Varchar, model.Classe));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_patente", NpgsqlDbType.Varchar, model.Patente));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_equipe", NpgsqlDbType.Varchar, model.Equipe));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_estatus", NpgsqlDbType.Varchar, model.Status));
 
                     // Informações do Personagem
-                    comando.Parameters.Add(new MySqlParameter("@p_descricao", model.Descricao ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_historia", model.Historia ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_notes", model.Notes ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_infra", model.Infracoes ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_armadura", model.Armadura ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_arma", model.Arma ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_def_arma", model.Def_arma));
-                    comando.Parameters.Add(new MySqlParameter("@p_alcance", model.Alcance));
-                    comando.Parameters.Add(new MySqlParameter("@p_esquivar", model.Esquivar ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_atacar", model.Atacar ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_interromper", model.Interromper ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_dano", model.Dano ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_oficios", model.Oficio ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_proficiencias", model.Proficiencia ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_descricao", NpgsqlDbType.Text, model.Descricao ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_historia", NpgsqlDbType.Text, model.Historia ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_notes", NpgsqlDbType.Text, model.Notes ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_infra", NpgsqlDbType.Text, model.Infracoes ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_armadura", NpgsqlDbType.Varchar, model.Armadura ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_arma", NpgsqlDbType.Varchar, model.Arma ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_def_arma", NpgsqlDbType.Integer, model.Def_arma));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_alcance", NpgsqlDbType.Integer, model.Alcance));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_esquivar", NpgsqlDbType.Varchar, model.Esquivar ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_atacar", NpgsqlDbType.Varchar, model.Atacar ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_interromper", NpgsqlDbType.Varchar, model.Interromper ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_dano", NpgsqlDbType.Varchar, model.Dano ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_oficios", NpgsqlDbType.Text, model.Oficio ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_proficiencias", NpgsqlDbType.Text, model.Proficiencia ?? string.Empty));
 
                     // Imagens
-                    comando.Parameters.Add(new MySqlParameter("@p_image_name", imageName));
-                    comando.Parameters.Add(new MySqlParameter("@p_image_data", imageData));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_image_name", NpgsqlDbType.Varchar, imageName));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_image_data", NpgsqlDbType.Bytea, imageData));
 
-                    // Parâmetros JSON (Listas Relacionais)
-                    comando.Parameters.Add(new MySqlParameter("@p_pericias", JsonSerializer.Serialize(model.Pericias.Select(x => new {
+                    // Parâmetros JSONB (Listas Relacionais)
+                    comando.Parameters.Add(PostgresParamHelper.Jsonb("p_pericias", model.Pericias.Select(x => new {
                         pericia = x.Pericia,
                         outros = x.Outros,
                         treinado = x.Treinado
-                    }))));
+                    })));
 
-                    comando.Parameters.Add(new MySqlParameter("@p_recursos_vitais", JsonSerializer.Serialize(model.Recursos.Select(x => new {
-                        tipo_recurso = x.TipoRecurso, // Resolve a diferença entre TipoRecurso (C#) e tipo_recurso (MySQL)
+                    comando.Parameters.Add(PostgresParamHelper.Jsonb("p_recursos_vitais", model.Recursos.Select(x => new {
+                        tipo_recurso = x.TipoRecurso,
                         maximo = x.Maximo,
                         atual = x.Atual
-                    }))));
+                    })));
 
-                    comando.Parameters.Add(new MySqlParameter("@p_atributos", JsonSerializer.Serialize(model.Atributos.Select(x => new {
+                    comando.Parameters.Add(PostgresParamHelper.Jsonb("p_atributos", model.Atributos.Select(x => new {
                         atributo = x.Atributo,
                         pontos = x.Pontos
-                    }))));
+                    })));
 
-                    comando.Parameters.Add(new MySqlParameter("@p_ataques", JsonSerializer.Serialize(model.Ataques.Select(x => new {
+                    comando.Parameters.Add(PostgresParamHelper.Jsonb("p_ataques", model.Ataques.Select(x => new {
                         categoria = x.Categoria,
                         tipo = x.Tipo,
                         bonus = x.Bonus,
                         extra = x.Extra
-                    }))));
+                    })));
 
-                    comando.Parameters.Add(new MySqlParameter("@p_emocoes", JsonSerializer.Serialize(model.Emocoes.Select(x => new {
+                    comando.Parameters.Add(PostgresParamHelper.Jsonb("p_emocoes", model.Emocoes.Select(x => new {
                         emocao = x.Emocao,
                         ranking = x.Ranking
-                    }))));
+                    })));
 
-                    comando.Parameters.Add(new MySqlParameter("@p_sanidade", JsonSerializer.Serialize(model.Sanidades.Select(x => new {
+                    comando.Parameters.Add(PostgresParamHelper.Jsonb("p_sanidade", model.Sanidades.Select(x => new {
                         situacao = x.Situacao,
                         nivel = x.Nivel
-                    }))));
+                    })));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                     {
                         await comando.Connection.OpenAsync();
                     }
@@ -498,12 +390,14 @@ namespace RPG_Sheet_characters_admin.Controllers
                 return Ok(new { message = "Ficha salva com sucesso!" });
 
             }
+            catch (PostgresException ex) when (ex.SqlState == "P0001")
+            {
+                return NotFound(ex.MessageText);
+            }
             catch (Exception ex)
             {
                 return StatusCode(500, $"Erro interno ao atualizar a ficha: {ex.Message}");
             }
-            
-            return RedirectToAction("Agente", model.Id);
         }
 
         ////////////////////////////////////
@@ -522,23 +416,24 @@ namespace RPG_Sheet_characters_admin.Controllers
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
                     // Chamando a Stored Procedure de Item
-                    comando.CommandText = "sp_add_item";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "CALL sp_add_item(@p_id_personagem, @p_tipo, @p_item, @p_qtd)";
+                    comando.CommandType = CommandType.Text;
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
-                    comando.Parameters.Add(new MySqlParameter("@p_id_personagem", idPersonagem));
-                    comando.Parameters.Add(new MySqlParameter("@p_tipo", model.Tipo));
-                    comando.Parameters.Add(new MySqlParameter("@p_item", model.Item));
-                    comando.Parameters.Add(new MySqlParameter("@p_qtd", model.Qtd));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, idPersonagem));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_tipo", NpgsqlDbType.Varchar, model.Tipo));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_item", NpgsqlDbType.Varchar, model.Item));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_qtd", NpgsqlDbType.Integer, model.Qtd));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
                     // Executa a Procedure
                     await comando.ExecuteNonQueryAsync();
 
-                    // Pega o ID gerado pelo banco para devolver ao JavaScript
-                    comando.CommandText = "SELECT LAST_INSERT_ID();";
-                    comando.CommandType = System.Data.CommandType.Text;
+                    // Pega o ID gerado na sessão atual pelo PostgreSQL para devolver ao JavaScript
+                    comando.CommandText = "SELECT lastval();";
+                    comando.CommandType = CommandType.Text;
                     comando.Parameters.Clear();
                     var newId = Convert.ToInt32(await comando.ExecuteScalarAsync());
 
@@ -563,27 +458,28 @@ namespace RPG_Sheet_characters_admin.Controllers
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
                     // Chamando a Stored Procedure de Habilidade
-                    comando.CommandText = "sp_add_hability";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "CALL sp_add_hability(@p_id_personagem, @p_habilidade, @p_custo, @p_alcance, @p_aprimorar, @p_efeito, @p_arma, @p_acao)";
+                    comando.CommandType = CommandType.Text;
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
-                    comando.Parameters.Add(new MySqlParameter("@p_id_personagem", idPersonagem));
-                    comando.Parameters.Add(new MySqlParameter("@p_habilidade", model.Habilidade));
-                    comando.Parameters.Add(new MySqlParameter("@p_custo", model.Custo));
-                    comando.Parameters.Add(new MySqlParameter("@p_alcance", model.Alcance));
-                    comando.Parameters.Add(new MySqlParameter("@p_aprimorar", model.Aprimorado));
-                    comando.Parameters.Add(new MySqlParameter("@p_efeito", model.Efeito ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_arma", model.Arma));
-                    comando.Parameters.Add(new MySqlParameter("@p_acao", model.Acao));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, idPersonagem));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_habilidade", NpgsqlDbType.Varchar, model.Habilidade));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_custo", NpgsqlDbType.Integer, model.Custo));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_alcance", NpgsqlDbType.Integer, model.Alcance));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_aprimorar", NpgsqlDbType.Boolean, model.Aprimorado));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_efeito", NpgsqlDbType.Text, model.Efeito ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_arma", NpgsqlDbType.Boolean, model.Arma));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_acao", NpgsqlDbType.Boolean, model.Acao));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
                     // Executa a Procedure
                     await comando.ExecuteNonQueryAsync();
 
-                    // Pega o ID gerado pelo banco para devolver ao JavaScript
-                    comando.CommandText = "SELECT LAST_INSERT_ID();";
-                    comando.CommandType = System.Data.CommandType.Text;
+                    // Pega o ID gerado na sessão atual pelo PostgreSQL para devolver ao JavaScript
+                    comando.CommandText = "SELECT lastval();";
+                    comando.CommandType = CommandType.Text;
                     comando.Parameters.Clear();
                     var newId = Convert.ToInt32(await comando.ExecuteScalarAsync());
 
@@ -607,15 +503,16 @@ namespace RPG_Sheet_characters_admin.Controllers
             {
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    comando.CommandText = "sp_edit_item";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "CALL sp_edit_item(@p_id, @p_tipo, @p_item, @p_qtd)";
+                    comando.CommandType = CommandType.Text;
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
-                    comando.Parameters.Add(new MySqlParameter("@p_id", idItem));
-                    comando.Parameters.Add(new MySqlParameter("@p_tipo", model.Tipo));
-                    comando.Parameters.Add(new MySqlParameter("@p_item", model.Item));
-                    comando.Parameters.Add(new MySqlParameter("@p_qtd", model.Qtd));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id", NpgsqlDbType.Integer, idItem));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_tipo", NpgsqlDbType.Varchar, model.Tipo));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_item", NpgsqlDbType.Varchar, model.Item));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_qtd", NpgsqlDbType.Integer, model.Qtd));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
                     await comando.ExecuteNonQueryAsync();
@@ -640,19 +537,20 @@ namespace RPG_Sheet_characters_admin.Controllers
             {
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    comando.CommandText = "sp_edit_hability";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "CALL sp_edit_hability(@p_id, @p_habilidade, @p_custo, @p_alcance, @p_aprimorar, @p_efeito, @p_arma, @p_acao)";
+                    comando.CommandType = CommandType.Text;
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
-                    comando.Parameters.Add(new MySqlParameter("@p_id", idHabilidade));
-                    comando.Parameters.Add(new MySqlParameter("@p_habilidade", model.Habilidade));
-                    comando.Parameters.Add(new MySqlParameter("@p_custo", model.Custo));
-                    comando.Parameters.Add(new MySqlParameter("@p_alcance", model.Alcance));
-                    comando.Parameters.Add(new MySqlParameter("@p_aprimorar", model.Aprimorado));
-                    comando.Parameters.Add(new MySqlParameter("@p_efeito", model.Efeito ?? string.Empty));
-                    comando.Parameters.Add(new MySqlParameter("@p_arma", model.Arma));
-                    comando.Parameters.Add(new MySqlParameter("@p_acao", model.Acao));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id", NpgsqlDbType.Integer, idHabilidade));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_habilidade", NpgsqlDbType.Varchar, model.Habilidade));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_custo", NpgsqlDbType.Integer, model.Custo));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_alcance", NpgsqlDbType.Integer, model.Alcance));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_aprimorar", NpgsqlDbType.Boolean, model.Aprimorado));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_efeito", NpgsqlDbType.Text, model.Efeito ?? string.Empty));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_arma", NpgsqlDbType.Boolean, model.Arma));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_acao", NpgsqlDbType.Boolean, model.Acao));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
                     await comando.ExecuteNonQueryAsync();
@@ -677,12 +575,13 @@ namespace RPG_Sheet_characters_admin.Controllers
             {
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    comando.CommandText = "sp_del_item";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "CALL sp_del_item(@p_id)";
+                    comando.CommandType = CommandType.Text;
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
-                    comando.Parameters.Add(new MySqlParameter("@p_id", idItem));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id", NpgsqlDbType.Integer, idItem));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
                     await comando.ExecuteNonQueryAsync();
@@ -707,12 +606,13 @@ namespace RPG_Sheet_characters_admin.Controllers
             {
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    comando.CommandText = "sp_del_hability";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "CALL sp_del_hability(@p_id)";
+                    comando.CommandType = CommandType.Text;
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
-                    comando.Parameters.Add(new MySqlParameter("@p_id", idHabilidade));
+                    comando.Parameters.Add(PostgresParamHelper.Create("p_id", NpgsqlDbType.Integer, idHabilidade));
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
                     await comando.ExecuteNonQueryAsync();
@@ -734,17 +634,17 @@ namespace RPG_Sheet_characters_admin.Controllers
             {
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    comando.CommandText = "sp_deletar_personagem";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText = "CALL sp_deletar_personagem(@p_id_personagem)";
+                    comando.CommandType = CommandType.Text;
 
                     comando.Transaction =
                         _context.Database.CurrentTransaction?.GetDbTransaction();
 
                     comando.Parameters.Add(
-                        new MySqlParameter("@p_id_personagem", idPersonagem)
+                        PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, idPersonagem)
                     );
 
-                    if (comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                     {
                         await comando.Connection.OpenAsync();
                     }
@@ -765,6 +665,54 @@ namespace RPG_Sheet_characters_admin.Controllers
                     $"Erro ao excluir personagem: {ex.Message}"
                 );
             }
+        }
+
+        private static IEnumerable<JsonElement> GetArray(JsonElement root, string propertyName)
+        {
+            if (root.TryGetProperty(propertyName, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                return arr.EnumerateArray();
+            }
+            return Enumerable.Empty<JsonElement>();
+        }
+
+        private static void AddItensFromArray(JsonElement root, string propertyName, List<ItensFormItem> destino)
+        {
+            foreach (var el in GetArray(root, propertyName))
+            {
+                destino.Add(new ItensFormItem
+                {
+                    Id = GetInt(el, "id_item") ?? 0,
+                    Tipo = GetString(el, "tipo"),
+                    Item = GetString(el, "item"),
+                    Qtd = GetInt(el, "qtd")
+                });
+            }
+        }
+
+        private static string? GetString(JsonElement el, string prop)
+        {
+            if (!el.TryGetProperty(prop, out var val) || val.ValueKind == JsonValueKind.Null || val.ValueKind == JsonValueKind.Undefined)
+                return null;
+            return val.ValueKind == JsonValueKind.String ? val.GetString() : val.ToString();
+        }
+
+        private static int? GetInt(JsonElement el, string prop)
+        {
+            if (!el.TryGetProperty(prop, out var val) || val.ValueKind == JsonValueKind.Null || val.ValueKind == JsonValueKind.Undefined)
+                return null;
+            if (val.ValueKind == JsonValueKind.Number && val.TryGetInt32(out var num))
+                return num;
+            return int.TryParse(val.ToString(), out var parsed) ? parsed : null;
+        }
+
+        private static bool? GetBool(JsonElement el, string prop)
+        {
+            if (!el.TryGetProperty(prop, out var val) || val.ValueKind == JsonValueKind.Null || val.ValueKind == JsonValueKind.Undefined)
+                return null;
+            if (val.ValueKind == JsonValueKind.True) return true;
+            if (val.ValueKind == JsonValueKind.False) return false;
+            return bool.TryParse(val.ToString(), out var parsed) ? parsed : null;
         }
 
     }

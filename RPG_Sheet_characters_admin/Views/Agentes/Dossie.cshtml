@@ -45,7 +45,7 @@
                         <!-- Coluna da Foto (Vinda do Banco de Dados) -->
                         <div style="flex: 0 0 220px; display: flex; flex-direction: column; gap: 10px;">
                             <div class="dossier-photo-container" style="min-height: 250px;">
-                                <!-- Integração Razor: Renderiza a imagem do MySQL, se existir, senão usa um placeholder -->
+                                <!-- Integração Razor: Renderiza a imagem do PostgreSQL, se existir, senão usa um placeholder -->
                                 <img src="@(Model.Image_Data != null && Model.Image_Data.Length > 0 ? $"data:image/jpeg;base64,{Convert.ToBase64String(Model.Image_Data)}"
                                             : "/img/Gamma_Future_Simbolo.png")" alt="@Model.Nome">
                             </div>

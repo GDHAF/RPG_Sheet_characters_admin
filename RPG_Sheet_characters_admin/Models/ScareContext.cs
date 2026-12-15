@@ -19,15 +19,15 @@ public partial class ScareContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder
-            .UseCollation("utf8mb4_0900_ai_ci")
-            .HasCharSet("utf8mb4");
-
         modelBuilder.Entity<UsuarioModel>(entity =>
         {
-            entity.HasKey(e => e.Email).HasName("PRIMARY");
+            entity.HasKey(e => e.Usuario).HasName("usuario_pkey");
 
             entity.ToTable("usuario");
+
+            entity.Property(e => e.Usuario)
+                .HasMaxLength(50)
+                .HasColumnName("usuario");
 
             entity.Property(e => e.Email)
                 .HasMaxLength(50)
@@ -40,10 +40,6 @@ public partial class ScareContext : DbContext
             entity.Property(e => e.Tipo)
                 .HasMaxLength(10)
                 .HasColumnName("tipo");
-
-            entity.Property(e => e.Usuario)
-                .HasMaxLength(50)
-                .HasColumnName("usuario");
         });
 
         OnModelCreatingPartial(modelBuilder);

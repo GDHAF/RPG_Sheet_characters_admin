@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MySqlConnector;
+using Npgsql;
+using NpgsqlTypes;
 using System.Data;
+using RPG_Sheet_characters_admin.Helpers;
 using RPG_Sheet_characters_admin.Models;
 using Microsoft.AspNetCore.Identity;
 using System.Security.Claims;
@@ -70,16 +72,16 @@ namespace RPG_Sheet_characters_admin.Controllers
 
             var parametros = new[]
             {
-                new MySqlParameter("@p_email", model.Email),
-                new MySqlParameter("@p_senha", senhaHash),
-                new MySqlParameter("@p_usuario", model.Usuario)
+                PostgresParamHelper.Create("p_email", NpgsqlDbType.Varchar, model.Email),
+                PostgresParamHelper.Create("p_senha", NpgsqlDbType.Varchar, senhaHash),
+                PostgresParamHelper.Create("p_usuario", NpgsqlDbType.Varchar, model.Usuario)
             };
 
             try
             {
 
                 await _context.Database.ExecuteSqlRawAsync(
-                    "CALL sp_SignUp(@p_email, @p_senha, @p_usuario)", parametros
+                    "CALL sp_signup(@p_email, @p_senha, @p_usuario)", parametros
                 );
 
                 TempData["Mensagem"] = "Cadastro realizado! Faça login para continuar.";

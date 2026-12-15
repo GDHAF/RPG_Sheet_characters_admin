@@ -1,9 +1,11 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using MySqlConnector;
+using Npgsql;
+using NpgsqlTypes;
 using System.Data;
 using System.Text.Json;
 using RPG_Sheet_characters_admin.Dto;
+using RPG_Sheet_characters_admin.Helpers;
 using RPG_Sheet_characters_admin.Models;
 using Microsoft.EntityFrameworkCore.Metadata.Internal;
 using System;
@@ -37,59 +39,63 @@ namespace RPG_Sheet_characters_admin.Controllers
                 return BadRequest("Os dados fornecidos são inválidos ou os IDs não coincidem.");
             }
 
-            // Configurando estritamente todos os parâmetros conforme a assinatura da sua procedure
+            // Configurando estritamente todos os parâmetros conforme a assinatura da procedure PostgreSQL
             var parametros = new[]
             {
-                new MySqlParameter("@p_id_personagem", dto.Id),
-                new MySqlParameter("@p_nome", dto.Nome),
-                new MySqlParameter("@p_nivel_fis", dto.NivelFis),
-                new MySqlParameter("@p_nivel_psi", dto.NivelPsi),
-                new MySqlParameter("@p_origem", dto.Origem),
-                new MySqlParameter("@p_idade", dto.Idade),
-                new MySqlParameter("@p_classe", dto.Classe),
-                new MySqlParameter("@p_patente", dto.Patente),
+                PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, dto.Id),
+                PostgresParamHelper.Create("p_nome", NpgsqlDbType.Varchar, dto.Nome),
+                PostgresParamHelper.Create("p_cod_agente", NpgsqlDbType.Varchar, null),
+                PostgresParamHelper.Create("p_nivel_fis", NpgsqlDbType.Integer, dto.NivelFis),
+                PostgresParamHelper.Create("p_nivel_psi", NpgsqlDbType.Integer, dto.NivelPsi),
+                PostgresParamHelper.Create("p_origem", NpgsqlDbType.Varchar, dto.Origem),
+                PostgresParamHelper.Create("p_idade", NpgsqlDbType.Integer, dto.Idade),
+                PostgresParamHelper.Create("p_classe", NpgsqlDbType.Varchar, dto.Classe),
+                PostgresParamHelper.Create("p_patente", NpgsqlDbType.Varchar, dto.Patente),
+                PostgresParamHelper.Create("p_equipe", NpgsqlDbType.Varchar, null),
+                PostgresParamHelper.Create("p_estatus", NpgsqlDbType.Varchar, null),
 
                 // personagem_info
-                new MySqlParameter("@p_descricao", dto.Descricao ?? (object)DBNull.Value),
-                new MySqlParameter("@p_historia", dto.Historia ?? (object)DBNull.Value),
-                new MySqlParameter("@p_notes", dto.Notes ?? (object)DBNull.Value),
-                new MySqlParameter("@p_armadura", dto.Armadura ?? (object)DBNull.Value),
-                new MySqlParameter("@p_arma", dto.Arma ?? (object)DBNull.Value),
-                new MySqlParameter("@p_def_arma", dto.DefArma),
-                new MySqlParameter("@p_alcance", dto.Alcance),
-                new MySqlParameter("@p_esquivar", dto.Esquivar ?? (object)DBNull.Value),
-                new MySqlParameter("@p_atacar", dto.Atacar ?? (object)DBNull.Value),
-                new MySqlParameter("@p_interromper", dto.Interromper ?? (object)DBNull.Value),
-                new MySqlParameter("@p_dano", dto.Dano ?? (object)DBNull.Value),
-                new MySqlParameter("@p_oficios", dto.Oficios ?? (object)DBNull.Value),
-                new MySqlParameter("@p_proficiencias", dto.Proficiencias ?? (object)DBNull.Value),
-                new MySqlParameter("@p_image_name", dto.ImageName ?? (object)DBNull.Value),
-                new MySqlParameter("@p_image_data", dto.ImageData ?? (object)DBNull.Value),
+                PostgresParamHelper.Create("p_descricao", NpgsqlDbType.Text, dto.Descricao),
+                PostgresParamHelper.Create("p_historia", NpgsqlDbType.Text, dto.Historia),
+                PostgresParamHelper.Create("p_notes", NpgsqlDbType.Text, dto.Notes),
+                PostgresParamHelper.Create("p_infra", NpgsqlDbType.Text, null),
+                PostgresParamHelper.Create("p_armadura", NpgsqlDbType.Varchar, dto.Armadura),
+                PostgresParamHelper.Create("p_arma", NpgsqlDbType.Varchar, dto.Arma),
+                PostgresParamHelper.Create("p_def_arma", NpgsqlDbType.Integer, dto.DefArma),
+                PostgresParamHelper.Create("p_alcance", NpgsqlDbType.Integer, dto.Alcance),
+                PostgresParamHelper.Create("p_esquivar", NpgsqlDbType.Varchar, dto.Esquivar),
+                PostgresParamHelper.Create("p_atacar", NpgsqlDbType.Varchar, dto.Atacar),
+                PostgresParamHelper.Create("p_interromper", NpgsqlDbType.Varchar, dto.Interromper),
+                PostgresParamHelper.Create("p_dano", NpgsqlDbType.Varchar, dto.Dano),
+                PostgresParamHelper.Create("p_oficios", NpgsqlDbType.Text, dto.Oficios),
+                PostgresParamHelper.Create("p_proficiencias", NpgsqlDbType.Text, dto.Proficiencias),
+                PostgresParamHelper.Create("p_image_name", NpgsqlDbType.Varchar, dto.ImageName),
+                PostgresParamHelper.Create("p_image_data", NpgsqlDbType.Bytea, dto.ImageData),
 
-                // Serialização das listas em Strings JSON para o MySQL interpretar via JSON_TABLE
-                new MySqlParameter("@p_pericias", dto.Pericias != null ? JsonSerializer.Serialize(dto.Pericias) : (object)DBNull.Value),
-                new MySqlParameter("@p_recursos_vitais", dto.RecursosVitais != null ? JsonSerializer.Serialize(dto.RecursosVitais) : (object)DBNull.Value),
-                new MySqlParameter("@p_atributos", dto.Atributos != null ? JsonSerializer.Serialize(dto.Atributos) : (object)DBNull.Value),
-                new MySqlParameter("@p_ataques", dto.Ataques != null ? JsonSerializer.Serialize(dto.Ataques) : (object)DBNull.Value),
-                new MySqlParameter("@p_emocoes", dto.Emocoes != null ? JsonSerializer.Serialize(dto.Emocoes) : (object)DBNull.Value),
-                new MySqlParameter("@p_sanidade", dto.Sanidade != null ? JsonSerializer.Serialize(dto.Sanidade) : (object)DBNull.Value)
+                // Serialização das listas em JSONB para o PostgreSQL interpretar via jsonb_array_elements
+                PostgresParamHelper.Jsonb("p_pericias", dto.Pericias?.Select(x => new { pericia = x.Pericia, outros = x.Outros, treinado = x.Treinado })),
+                PostgresParamHelper.Jsonb("p_recursos_vitais", dto.RecursosVitais?.Select(x => new { tipo_recurso = x.TipoRecurso, maximo = x.Maximo, atual = x.Atual })),
+                PostgresParamHelper.Jsonb("p_atributos", dto.Atributos?.Select(x => new { atributo = x.Atributo, pontos = x.Pontos })),
+                PostgresParamHelper.Jsonb("p_ataques", dto.Ataques?.Select(x => new { categoria = x.Categoria, tipo = x.Tipo, bonus = x.Bonus, extra = x.Extra })),
+                PostgresParamHelper.Jsonb("p_emocoes", dto.Emocoes?.Select(x => new { emocao = x.Emocao, ranking = x.Ranking })),
+                PostgresParamHelper.Jsonb("p_sanidade", dto.Sanidade?.Select(x => new { situacao = x.Situacao, nivel = x.Nivel }))
             };
 
             try
             {
                 // Executa a procedure passando a lista de parâmetros mapeada acima
                 await _context.Database.ExecuteSqlRawAsync(
-                    "CALL sp_atualizar_personagem(@p_id_personagem, @p_nome, @p_nivel_fis, @p_nivel_psi, @p_origem, @p_idade, @p_classe, @p_patente, " +
-                    "@p_descricao, @p_historia, @p_notes, @p_armadura, @p_arma, @p_def_arma, @p_alcance, @p_esquivar, @p_atacar, @p_interromper, @p_dano, " +
+                    "CALL sp_atualizar_personagem(@p_id_personagem, @p_nome, @p_cod_agente, @p_nivel_fis, @p_nivel_psi, @p_origem, @p_idade, @p_classe, @p_patente, @p_equipe, @p_estatus, " +
+                    "@p_descricao, @p_historia, @p_notes, @p_infra, @p_armadura, @p_arma, @p_def_arma, @p_alcance, @p_esquivar, @p_atacar, @p_interromper, @p_dano, " +
                     "@p_oficios, @p_proficiencias, @p_image_name, @p_image_data, @p_pericias, @p_recursos_vitais, @p_atributos, @p_ataques, @p_emocoes, @p_sanidade)",
                     parametros);
 
                 return NoContent(); // Sucesso sem conteúdo (padrão HTTP 204 para Updates bem-sucedidos)
             }
-            catch (MySqlException ex) when (ex.SqlState == "45000")
+            catch (PostgresException ex) when (ex.SqlState == "P0001")
             {
-                // Captura o SIGNAL de erro customizado definido na sua procedure ('Personagem não encontrado')
-                return NotFound(new { mensagem = ex.Message });
+                // Captura o RAISE EXCEPTION customizado definido na procedure ('Personagem não encontrado')
+                return NotFound(new { mensagem = ex.MessageText });
             }
             catch (Exception ex)
             {
@@ -153,57 +159,65 @@ namespace RPG_Sheet_characters_admin.Controllers
                 image = memoryStream.ToArray();
             }
 
-            //Parâmetro de Saída da Procedure
-            var outIdParam = new MySqlParameter("@p_id_personagem", MySqlDbType.Int32)
+            // Parâmetro de Saída (INOUT) da Procedure
+            var outIdParam = new NpgsqlParameter("p_id_personagem", NpgsqlDbType.Integer)
             {
-                Direction = ParameterDirection.Output
+                Direction = ParameterDirection.InputOutput,
+                Value = DBNull.Value
             };
 
-            //Configuração dos parâmetros de entrada da Procedure
+            // Configuração dos parâmetros na ordem exata da procedure sp_criar_personagem no PostgreSQL
             var parametros = new[]
             {
-                //Personagem
-                new MySqlParameter("@p_jogador", User.Identity?.Name ?? String.Empty),
-                new MySqlParameter("@p_nome", model.Nome),
-                new MySqlParameter("@p_origem", model.Origem),
-                new MySqlParameter("@p_idade", model.Idade),
-                new MySqlParameter("@p_classe", model.Classe),
+                // Personagem
+                PostgresParamHelper.Create("p_jogador", NpgsqlDbType.Varchar, User.Identity?.Name ?? string.Empty),
+                PostgresParamHelper.Create("p_nome", NpgsqlDbType.Varchar, model.Nome),
+                PostgresParamHelper.Create("p_origem", NpgsqlDbType.Varchar, model.Origem),
+                PostgresParamHelper.Create("p_idade", NpgsqlDbType.Integer, model.Idade),
+                PostgresParamHelper.Create("p_classe", NpgsqlDbType.Varchar, model.Classe),
 
-                //Personagem_Info
-                new MySqlParameter("@p_descricao", model.Descricao ?? (object)DBNull.Value),
-                new MySqlParameter("@p_historia", model.Historia ?? (object)DBNull.Value),
-                new MySqlParameter("@p_armadura", model.Armadura ?? (object)DBNull.Value),
-                new MySqlParameter("@p_arma", model.Arma ?? (object)DBNull.Value),
-                new MySqlParameter("@p_def_arma", model.Def_arma),
-                new MySqlParameter("@p_alcance", model.Alcance),
-                new MySqlParameter("@p_esquivar", model.Esquivar ?? (object)DBNull.Value),
-                new MySqlParameter("@p_atacar", model.Atacar ?? (object)DBNull.Value),
-                new MySqlParameter("@p_interromper", model.Interromper ?? (object)DBNull.Value),
-                new MySqlParameter("@p_dano", model.Dano ?? (object)DBNull.Value),
-                new MySqlParameter("@p_oficios", model.Oficio ?? (object)DBNull.Value),
-                new MySqlParameter("@p_proficiencias", model.Proficiencia ?? (object)DBNull.Value),
+                // Personagem_Info
+                PostgresParamHelper.Create("p_descricao", NpgsqlDbType.Text, model.Descricao),
+                PostgresParamHelper.Create("p_historia", NpgsqlDbType.Text, model.Historia),
+                PostgresParamHelper.Create("p_armadura", NpgsqlDbType.Varchar, model.Armadura),
+                PostgresParamHelper.Create("p_arma", NpgsqlDbType.Varchar, model.Arma),
+                PostgresParamHelper.Create("p_def_arma", NpgsqlDbType.Integer, model.Def_arma),
+                PostgresParamHelper.Create("p_alcance", NpgsqlDbType.Integer, model.Alcance),
+                PostgresParamHelper.Create("p_esquivar", NpgsqlDbType.Varchar, model.Esquivar),
+                PostgresParamHelper.Create("p_atacar", NpgsqlDbType.Varchar, model.Atacar),
+                PostgresParamHelper.Create("p_interromper", NpgsqlDbType.Varchar, model.Interromper),
+                PostgresParamHelper.Create("p_dano", NpgsqlDbType.Varchar, model.Dano),
+                PostgresParamHelper.Create("p_oficios", NpgsqlDbType.Text, model.Oficio),
+                PostgresParamHelper.Create("p_proficiencias", NpgsqlDbType.Text, model.Proficiencia),
 
-                //Atributos
-                new MySqlParameter("@p_atributos", model.Atributos.Count > 0 ? JsonSerializer.Serialize(model.Atributos) : (object)DBNull.Value),
-                new MySqlParameter("@p_pericias", model.Pericias.Count > 0 ? JsonSerializer.Serialize(model.Pericias) : (object)DBNull.Value),
-                new MySqlParameter("@p_recursos_vitais", model.Recursos.Count > 0 ? JsonSerializer.Serialize(model.Recursos) : (object)DBNull.Value),
-                new MySqlParameter("@p_ataques", model.Ataques.Count > 0 ? JsonSerializer.Serialize(model.Ataques) : (object)DBNull.Value),
-                new MySqlParameter("@p_emocoes", model.Emocoes.Count > 0 ? JsonSerializer.Serialize(model.Emocoes) : (object)DBNull.Value),
-                new MySqlParameter("@p_sanidade", model.Sanidades.Count > 0 ? JsonSerializer.Serialize(model.Sanidades) : (object)DBNull.Value),
+                // Imagem
+                PostgresParamHelper.Create("p_image_name", NpgsqlDbType.Varchar, imageName),
+                PostgresParamHelper.Create("p_image_data", NpgsqlDbType.Bytea, image),
 
-                //Imagem
-                new MySqlParameter("@p_image_name", imageName),
-                new MySqlParameter("@p_image_data", image ?? (object)DBNull.Value),
+                // Listas JSONB
+                PostgresParamHelper.Jsonb("p_pericias", model.Pericias.Count > 0 ? model.Pericias : null),
+                PostgresParamHelper.Jsonb("p_recursos_vitais", model.Recursos.Count > 0 ? model.Recursos : null),
+                PostgresParamHelper.Jsonb("p_atributos", model.Atributos.Count > 0 ? model.Atributos : null),
+                PostgresParamHelper.Jsonb("p_ataques", model.Ataques.Count > 0 ? model.Ataques : null),
+                PostgresParamHelper.Jsonb("p_emocoes", model.Emocoes.Count > 0 ? model.Emocoes : null),
+                PostgresParamHelper.Jsonb("p_sanidade", model.Sanidades.Count > 0 ? model.Sanidades : null),
                 outIdParam
             };
 
             try
             {
-                object id_pers;
+                object? id_pers;
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    comando.CommandText = "sp_criar_personagem";
-                    comando.CommandType = System.Data.CommandType.StoredProcedure;
+                    comando.CommandText =
+                        "CALL sp_criar_personagem(" +
+                        "@p_jogador, @p_nome, @p_origem, @p_idade, @p_classe, " +
+                        "@p_descricao, @p_historia, @p_armadura, @p_arma, @p_def_arma, @p_alcance, " +
+                        "@p_esquivar, @p_atacar, @p_interromper, @p_dano, @p_oficios, @p_proficiencias, " +
+                        "@p_image_name, @p_image_data, " +
+                        "@p_pericias, @p_recursos_vitais, @p_atributos, @p_ataques, @p_emocoes, @p_sanidade, " +
+                        "@p_id_personagem)";
+                    comando.CommandType = CommandType.Text;
                     comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
                     foreach (var parametro in parametros)
@@ -211,14 +225,14 @@ namespace RPG_Sheet_characters_admin.Controllers
                         comando.Parameters.Add(parametro);
                     }
 
-                    if(comando.Connection.State != System.Data.ConnectionState.Open)
+                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                     {
                         await comando.Connection.OpenAsync();
                     }
 
                     await comando.ExecuteNonQueryAsync();
 
-                    id_pers = parametros.FirstOrDefault(p => p.ParameterName == "@p_id_personagem")?.Value;
+                    id_pers = outIdParam.Value;
                 }
 
                 return RedirectToAction("Agente", "Agentes", new { id = id_pers });
