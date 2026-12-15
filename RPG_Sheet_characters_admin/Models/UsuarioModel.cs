@@ -6,8 +6,7 @@ namespace RPG_Sheet_characters_admin.Models
     {
         public string? Email { get; set; }
 
-        [Required]
-        public string Senha { get; set; } = string.Empty;
+        public string? Senha { get; set; }
 
         [Required]
         public string Usuario { get; set; } = string.Empty;

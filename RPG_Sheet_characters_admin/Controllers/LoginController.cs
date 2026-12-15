@@ -77,8 +77,16 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Erro ao autenticar o usuário {Usuario}.", model.Usuario);
-                ModelState.AddModelError(string.Empty, "Não foi possível realizar o login no momento. Tente novamente.");
+                var baseEx = ex.GetBaseException();
+                var traceId = HttpContext.TraceIdentifier;
+                _logger.LogError(
+                    ex,
+                    "Erro ao autenticar o usuário {Usuario} (TraceId: {TraceId}). Tipo: {ExceptionType}, Detalhe: {Detail}",
+                    model.Usuario,
+                    traceId,
+                    baseEx.GetType().FullName,
+                    baseEx.Message);
+                ModelState.AddModelError(string.Empty, $"Não foi possível realizar o login no momento. Tente novamente. (Ref: {traceId})");
                 return View(model);
             }
         }

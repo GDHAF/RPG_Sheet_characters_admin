@@ -36,6 +36,7 @@ public partial class ScareContext : DbContext
 
             entity.Property(e => e.Senha)
                 .HasMaxLength(255)
+                .IsRequired(false)
                 .HasColumnName("senha");
 
             entity.Property(e => e.Tipo)
