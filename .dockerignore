@@ -3,3 +3,6 @@
 **/bin
 **/obj
 **/*.user
+**/*.zip
+**/appsettings.Development.json
+**/App_Data

@@ -14,6 +14,8 @@ obj/
 
 # Local configuration
 appsettings.Development.json
+App_Data/
+*.zip
 
 # Rider
 .idea/

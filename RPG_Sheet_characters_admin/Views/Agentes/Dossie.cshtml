@@ -1,14 +1,67 @@
 ﻿
-@{ 
-
-    @using System.Text.Json
-
+@using System.Text.Json
+@using RPG_Sheet_characters_admin.Helpers
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@{
     Layout = null;
     ViewData["Title"] = "Dossiê do Agente";
+}
+@model CriarFichaModel
 
-    @model CriarFichaModel
+@functions {
+    private int GetAttrPoints(string attr, int fallbackIndex)
+    {
+        var item = Model.Atributos?.FirstOrDefault(a => string.Equals(a.Atributo, attr, StringComparison.OrdinalIgnoreCase));
+        if (item?.Pontos != null) return item.Pontos.Value;
+        if (Model.Atributos != null && fallbackIndex >= 0 && fallbackIndex < Model.Atributos.Count)
+            return Model.Atributos[fallbackIndex].Pontos ?? 10;
+        return 10;
+    }
 
+    private (int Maximo, int Atual) GetRecurso(string tipo, int fallbackIndex)
+    {
+        var item = Model.Recursos?.FirstOrDefault(r => string.Equals(r.TipoRecurso, tipo, StringComparison.OrdinalIgnoreCase));
+        if (item != null) return (item.Maximo ?? 0, item.Atual ?? 0);
+        if (Model.Recursos != null && fallbackIndex >= 0 && fallbackIndex < Model.Recursos.Count)
+            return (Model.Recursos[fallbackIndex].Maximo ?? 0, Model.Recursos[fallbackIndex].Atual ?? 0);
+        return (0, 0);
+    }
 
+    private (int Bonus, string Extra) GetAtaque(string categoria, string tipo, int fallbackIndex)
+    {
+        var item = Model.Ataques?.FirstOrDefault(a =>
+            string.Equals(a.Categoria, categoria, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(a.Tipo, tipo, StringComparison.OrdinalIgnoreCase));
+        if (item != null) return (item.Bonus ?? 0, item.Extra ?? string.Empty);
+        if (Model.Ataques != null && fallbackIndex >= 0 && fallbackIndex < Model.Ataques.Count)
+            return (Model.Ataques[fallbackIndex].Bonus ?? 0, Model.Ataques[fallbackIndex].Extra ?? string.Empty);
+        return (0, string.Empty);
+    }
+
+    private (bool Treinado, int Outros) GetPericia(string nome, int fallbackIndex)
+    {
+        var item = Model.Pericias?.FirstOrDefault(p => string.Equals(p.Pericia, nome, StringComparison.OrdinalIgnoreCase));
+        if (item != null) return (item.Treinado ?? false, item.Outros ?? 0);
+        if (Model.Pericias != null && fallbackIndex >= 0 && fallbackIndex < Model.Pericias.Count)
+            return (Model.Pericias[fallbackIndex].Treinado ?? false, Model.Pericias[fallbackIndex].Outros ?? 0);
+        return (false, 0);
+    }
+
+    private string GetEmocaoRanking(string nome, int fallbackIndex)
+    {
+        var item = Model.Emocoes?.FirstOrDefault(e => string.Equals(e.Emocao, nome, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(item?.Ranking)) return item.Ranking;
+        if (Model.Emocoes != null && fallbackIndex >= 0 && fallbackIndex < Model.Emocoes.Count)
+            return Model.Emocoes[fallbackIndex].Ranking ?? "F";
+        return "F";
+    }
+
+    private (string Situacao, string Nivel) GetSanidade(int index)
+    {
+        if (Model.Sanidades != null && index >= 0 && index < Model.Sanidades.Count)
+            return (Model.Sanidades[index].Situacao ?? string.Empty, Model.Sanidades[index].Nivel ?? "B");
+        return (string.Empty, "B");
+    }
 }
 
 <!DOCTYPE html>
@@ -16,6 +69,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="@Antiforgery.GetAndStoreTokens(Context).RequestToken">
     <title>@ViewData["Title"]</title>
     <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="~/css/ficha.css">
@@ -46,8 +100,7 @@
                         <div style="flex: 0 0 220px; display: flex; flex-direction: column; gap: 10px;">
                             <div class="dossier-photo-container" style="min-height: 250px;">
                                 <!-- Integração Razor: Renderiza a imagem do PostgreSQL, se existir, senão usa um placeholder -->
-                                <img src="@(Model.Image_Data != null && Model.Image_Data.Length > 0 ? $"data:image/jpeg;base64,{Convert.ToBase64String(Model.Image_Data)}"
-                                            : "/img/Gamma_Future_Simbolo.png")" alt="@Model.Nome">
+                                <img src="@ImageValidationHelper.ToDataUrl(Model.Image_Data)" alt="@Model.Nome">
                             </div>
                             <div style="text-align: center; color: var(--neon-blue-dim); font-size: 12px; font-weight: bold; letter-spacing: 2px;">
                                 ID VISUAL REGISTRADO
@@ -68,7 +121,7 @@
                                 </div>
                                 <div class="header-field" style="flex: 1;">
                                     <span class="label">IDADE</span>
-                                    <input type="number" class="input-line" id="dossier-idade" placeholder="Ex: 28">
+                                    <input type="number" class="input-line" id="dossier-idade" value="@Model.Idade" oninput="document.getElementById('ficha-idade').value = this.value" placeholder="Ex: 28">
                                 </div>
                                 <div class="header-field" style="flex: 1;">
                                     <span class="label">ORIGEM</span>
@@ -132,7 +185,7 @@
                             <span class="label">NÍVEL PSIÔNICO</span><input type="number" id="nivel-psionico" class="input-line calc-nvl" style="text-align: center;" value="@Model.Nivel_Psi" oninput="updateSkills()">
                         </div>
                         <div class="header-field" style="flex: 0.8;">
-                            <span class="label">Idade</span><input type="number" value="@Model.Idade" id="ficha-idade" class="input-line">
+                            <span class="label">Idade</span><input type="number" value="@Model.Idade" id="ficha-idade" oninput="document.getElementById('dossier-idade').value = this.value" class="input-line">
                         </div>
                     </div>
                     <div class="header-row">
@@ -203,47 +256,47 @@
                             <div class="attr-t20-container">
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">FOR.</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[0].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("FOR", 0)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-FOR" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">CON.</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[1].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("CON", 1)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-CON" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">DES.</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[2].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("DES", 2)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-DES" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">INT.</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[3].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("INT", 3)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-INT" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title" style="font-size: 13px;">CONH.</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[4].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("CONH", 4)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-CONH" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">CAR.</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[5].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("CAR", 5)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-CAR" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">PREC.<br>CURTA</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[6].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("PRE_C", 6)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-PRE_C" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">PREC.<br>LONGA</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[7].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("PRE_L", 7)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-PRE_L" readonly tabindex="-1"></div></div>
                                 </div>
                                 <div class="attr-box-t20">
                                     <div class="attr-title-wrapper"><div class="attr-title">PROF.</div></div>
-                                    <div class="attr-points"><input type="number" class="calc-points" value="@Model.Atributos[8].Pontos" oninput="updateBonus(this)"></div>
+                                    <div class="attr-points"><input type="number" class="calc-points" value="@GetAttrPoints("PROF", 8)" oninput="updateBonus(this)"></div>
                                     <div class="attr-foot"><div class="attr-foot-bubble"><span>Bônus</span><input type="text" class="calc-bonus" id="bonus-PROF" readonly tabindex="-1"></div></div>
                                 </div>
                             </div>
@@ -255,52 +308,60 @@
                         <div class="panel-title">Recursos Vitais</div>
                         <div class="cyber-panel-bg"><div class="inner-line"></div></div>
                         <div class="cyber-panel-content">
+                            @{
+                                var recVida = GetRecurso("Vida", 0);
+                                var recPrp = GetRecurso("PRP", 1);
+                                var recPsi = GetRecurso("Pontos Psiônicos", 2);
+                                var recSan = GetRecurso("Sanidade", 3);
+                                var recDesl = GetRecurso("Deslocamento", 4);
+                                var recBar = GetRecurso("Barreira", 5);
+                            }
                             <div class="vitals-t20-grid">
                                 <div class="vital-t20-box">
-                                    <div class="vital-max"><input type="text" value="@Model.Recursos[0].Maximo" placeholder="20"><span>Máximos</span></div>
+                                    <div class="vital-max"><input type="text" value="@recVida.Maximo" placeholder="20"><span>Máximos</span></div>
                                     <div class="vital-current">
                                         <span class="vital-title">Pontos de Vida</span>
-                                        <input type="text" value="@Model.Recursos[0].Atual" placeholder="20">
+                                        <input type="text" value="@recVida.Atual" placeholder="20">
                                         <span class="vital-sub">Atuais</span>
                                     </div>
                                 </div>
                                 <div class="vital-t20-box">
-                                    <div class="vital-max"><input type="text" value="@Model.Recursos[1].Maximo" placeholder="24"><span>Máximos</span></div>
+                                    <div class="vital-max"><input type="text" value="@recPrp.Maximo" placeholder="24"><span>Máximos</span></div>
                                     <div class="vital-current">
                                         <span class="vital-title">PRP</span>
-                                        <input type="text" value="@Model.Recursos[1].Atual" placeholder="24">
+                                        <input type="text" value="@recPrp.Atual" placeholder="24">
                                         <span class="vital-sub">Atuais</span>
                                     </div>
                                 </div>
                                 <div class="vital-t20-box">
-                                    <div class="vital-max"><input type="text" value="@Model.Recursos[2].Maximo" placeholder="12"><span>Máximos</span></div>
+                                    <div class="vital-max"><input type="text" value="@recPsi.Maximo" placeholder="12"><span>Máximos</span></div>
                                     <div class="vital-current">
                                         <span class="vital-title">Pontos Psiônicos</span>
-                                        <input type="text" value="@Model.Recursos[2].Atual" placeholder="12">
+                                        <input type="text" value="@recPsi.Atual" placeholder="12">
                                         <span class="vital-sub">Atuais</span>
                                     </div>
                                 </div>
                                 <div class="vital-t20-box">
-                                    <div class="vital-max"><input type="text" value="@Model.Recursos[3].Maximo" placeholder="100"><span>Máximos</span></div>
+                                    <div class="vital-max"><input type="text" value="@recSan.Maximo" placeholder="100"><span>Máximos</span></div>
                                     <div class="vital-current">
                                         <span class="vital-title" style="color: #ff3366;">Sanidade</span>
-                                        <input type="text" value="@Model.Recursos[3].Atual" placeholder="100">
+                                        <input type="text" value="@recSan.Atual" placeholder="100">
                                         <span class="vital-sub">Atuais</span>
                                     </div>
                                 </div>
                                 <div class="vital-t20-box">
-                                    <div class="vital-max"><input type="text" value="@Model.Recursos[4].Maximo" placeholder="9"><span>Base</span></div>
+                                    <div class="vital-max"><input type="text" value="@recDesl.Maximo" placeholder="9"><span>Base</span></div>
                                     <div class="vital-current">
                                         <span class="vital-title" style="color: #ffaa00;">Deslocamento</span>
-                                        <input type="text" value="@Model.Recursos[4].Atual" placeholder="9m">
+                                        <input type="text" value="@recDesl.Atual" placeholder="9m">
                                         <span class="vital-sub">Atual</span>
                                     </div>
                                 </div>
                                 <div class="vital-t20-box">
-                                    <div class="vital-max"><input type="text" value="@Model.Recursos[5].Maximo" placeholder="10"><span>Base</span></div>
+                                    <div class="vital-max"><input type="text" value="@recBar.Maximo" placeholder="10"><span>Base</span></div>
                                     <div class="vital-current">
                                         <span class="vital-title" style="color: #00ffaa;">Barreira</span>
-                                        <input type="text" value="@Model.Recursos[5].Atual" placeholder="10">
+                                        <input type="text" value="@recBar.Atual" placeholder="10">
                                         <span class="vital-sub">Total</span>
                                     </div>
                                 </div>
@@ -342,6 +403,13 @@
                                 <div class="panel-title">Ataques e Danos</div>
                                 <div class="cyber-panel-bg"><div class="inner-line"></div></div>
                                 <div class="cyber-panel-content">
+                                    @{
+                                        var atqBase = GetAtaque("Ataque", "Base", 0);
+                                        var atqCorte = GetAtaque("Ataque", "Corte", 1);
+                                        var atqPerf = GetAtaque("Ataque", "Perfuração", 2);
+                                        var atqEfeito = GetAtaque("Ataque", "Efeito", 3);
+                                        var atqImpacto = GetAtaque("Ataque", "Impacto", 4);
+                                    }
                                     <div class="cyber-table">
                                         <div class="cyber-table-header">
                                             <span class="cyber-table-cell label" style="flex: 2; color: var(--text-label);">Categoria</span>
@@ -350,28 +418,28 @@
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Base</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[0].Bonus" class="input-line" placeholder="0"></span>
-                                            <span class="cyber-table-cell"><input type="text" value="@Model.Ataques[0].Extra" class="input-line" placeholder="+1d6"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@atqBase.Bonus" class="input-line" placeholder="0"></span>
+                                            <span class="cyber-table-cell"><input type="text" value="@atqBase.Extra" class="input-line" placeholder="+1d6"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Corte</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[1].Bonus" class="input-line" placeholder="0"></span>
-                                            <span class="cyber-table-cell"><input type="text" value="@Model.Ataques[1].Extra" class="input-line" placeholder="+1d6"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@atqCorte.Bonus" class="input-line" placeholder="0"></span>
+                                            <span class="cyber-table-cell"><input type="text" value="@atqCorte.Extra" class="input-line" placeholder="+1d6"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Perfuração</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[2].Bonus" class="input-line" placeholder="0"></span>
-                                            <span class="cyber-table-cell"><input type="text" value="@Model.Ataques[2].Extra" class="input-line" placeholder="+1d6"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@atqPerf.Bonus" class="input-line" placeholder="0"></span>
+                                            <span class="cyber-table-cell"><input type="text" value="@atqPerf.Extra" class="input-line" placeholder="+1d6"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Efeito</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[3].Bonus" class="input-line" placeholder="0"></span>
-                                            <span class="cyber-table-cell"><input type="text" value="@Model.Ataques[3].Extra" class="input-line" placeholder="+1d6"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@atqEfeito.Bonus" class="input-line" placeholder="0"></span>
+                                            <span class="cyber-table-cell"><input type="text" value="@atqEfeito.Extra" class="input-line" placeholder="+1d6"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Impacto</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[4].Bonus" class="input-line" placeholder="0"></span>
-                                            <span class="cyber-table-cell"><input type="text" value="@Model.Ataques[4].Extra" class="input-line" placeholder="+1d6"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@atqImpacto.Bonus" class="input-line" placeholder="0"></span>
+                                            <span class="cyber-table-cell"><input type="text" value="@atqImpacto.Extra" class="input-line" placeholder="+1d6"></span>
                                         </div>
                                     </div>
                                 </div>
@@ -406,6 +474,13 @@
                                 <div class="panel-title">CA (Defesa)</div>
                                 <div class="cyber-panel-bg"><div class="inner-line"></div></div>
                                 <div class="cyber-panel-content">
+                                    @{
+                                        var caBase = GetAtaque("CA", "Base", 5);
+                                        var caCorte = GetAtaque("CA", "Corte", 6);
+                                        var caPerf = GetAtaque("CA", "Perfuração", 7);
+                                        var caEfeito = GetAtaque("CA", "Efeito", 8);
+                                        var caImpacto = GetAtaque("CA", "Impacto", 9);
+                                    }
                                     <div class="cyber-table">
                                         <div class="cyber-table-header">
                                             <span class="cyber-table-cell label" style="flex: 2; color: var(--text-label);">Categoria</span>
@@ -414,27 +489,27 @@
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Base</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[5].Bonus" id="ca-bonus-base" class="input-line" value="0" oninput="updateCA()"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@caBase.Bonus" id="ca-bonus-base" class="input-line" oninput="updateCA()"></span>
                                             <span class="cyber-table-cell"><input type="text" id="ca-total-base" class="input-line total-highlight" style="width: 100%; border: none;" readonly tabindex="-1" value="0"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Corte</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[6].Bonus" id="ca-bonus-corte" class="input-line" value="0" oninput="updateCA()"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@caCorte.Bonus" id="ca-bonus-corte" class="input-line" oninput="updateCA()"></span>
                                             <span class="cyber-table-cell"><input type="text" id="ca-total-corte" class="input-line total-highlight" style="width: 100%; border: none;" readonly tabindex="-1" value="0"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Perfuração</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[7].Bonus" id="ca-bonus-perf" class="input-line" value="0" oninput="updateCA()"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@caPerf.Bonus" id="ca-bonus-perf" class="input-line" oninput="updateCA()"></span>
                                             <span class="cyber-table-cell"><input type="text" id="ca-total-perf" class="input-line total-highlight" style="width: 100%; border: none;" readonly tabindex="-1" value="0"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Efeito</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[8].Bonus" id="ca-bonus-efeito" class="input-line" value="0" oninput="updateCA()"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@caEfeito.Bonus" id="ca-bonus-efeito" class="input-line" oninput="updateCA()"></span>
                                             <span class="cyber-table-cell"><input type="text" id="ca-total-efeito" class="input-line total-highlight" style="width: 100%; border: none;" readonly tabindex="-1" value="0"></span>
                                         </div>
                                         <div class="cyber-table-row">
                                             <span class="cyber-table-cell label" style="flex: 2;">Impacto</span>
-                                            <span class="cyber-table-cell"><input type="number" value="@Model.Ataques[9].Bonus" id="ca-bonus-impacto" class="input-line" value="0" oninput="updateCA()"></span>
+                                            <span class="cyber-table-cell"><input type="number" value="@caImpacto.Bonus" id="ca-bonus-impacto" class="input-line" oninput="updateCA()"></span>
                                             <span class="cyber-table-cell"><input type="text" id="ca-total-impacto" class="input-line total-highlight" style="width: 100%; border: none;" readonly tabindex="-1" value="0"></span>
                                         </div>
                                     </div>
@@ -466,33 +541,42 @@
                             </div>
 
                             <!-- 27 Linhas de Perícias -->
-                            <div class="skill-row" data-attr="DES" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[0].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Acrobacia <span class="attr-tag">[DES]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[0].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="FOR" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[1].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Ameaça <span class="attr-tag">[FOR]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[1].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CON" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[2].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Atletismo <span class="attr-tag">[CON]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[2].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CAR" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[3].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Diplomacia <span class="attr-tag">[CAR]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[3].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CAR" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[4].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Enganação <span class="attr-tag">[CAR]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[4].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="INT" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[5].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Engenharia <span class="attr-tag">[INT]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[5].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="DES" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[6].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Furtividade <span class="attr-tag">[DES]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[6].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CONH" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[7].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">História <span class="attr-tag">[CONH]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[7].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="INT" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[8].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Informática <span class="attr-tag">[INT]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[8].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="DES" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[9].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Iniciativa <span class="attr-tag">[DES]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[9].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CAR" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[10].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Intimidação <span class="attr-tag">[CAR]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[10].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CONH" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[11].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Intuição <span class="attr-tag">[CONH]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[11].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="INT" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[12].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Investigação <span class="attr-tag">[INT]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[12].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CAR" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[13].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Jogatina <span class="attr-tag">[CAR]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[13].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="DES" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[14].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Ladinagem <span class="attr-tag">[DES]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[14].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="FOR" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[15].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Luta <span class="attr-tag">[FOR]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[15].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" id="luta-total" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="PRE_C" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[16].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Manejo <span class="attr-tag">[PR.C]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[16].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CAR" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[17].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Motivar <span class="attr-tag">[CAR]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[17].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="DES" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[19].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Percepção <span class="attr-tag">[DES]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[19].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CONH" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[20].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Pilotagem <span class="attr-tag">[CONH]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[20].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="PRE_L" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[21].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Pontaria <span class="attr-tag">[PR.L]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[21].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="INT" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[22].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Rastreamento <span class="attr-tag">[INT]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[22].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="DES" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[23].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Reflexos <span class="attr-tag">[DES]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[23].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CON" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[24].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Resiliência <span class="attr-tag">[CON]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[24].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CONH" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[25].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Resistência <span class="attr-tag">[CONH]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[25].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="CONH" data-nvl="fisico"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[18].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Ofício <span class="attr-tag">[CONH]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[18].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
-                            <div class="skill-row" data-attr="PROF" data-nvl="psi"><span class="cell-tr"><input type="checkbox" checked="@Model.Pericias[26].Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">Sensib. Psiônica <span class="attr-tag">[PROF]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@Model.Pericias[26].Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
+                            @{
+                                (string Nome, string Attr, string Tag, string Nvl, int FallbackIdx, bool IsLuta)[] periciasDossie = {
+                                    ("Acrobacia", "DES", "DES", "fisico", 0, false),
+                                    ("Ameaça", "FOR", "FOR", "fisico", 1, false),
+                                    ("Atletismo", "CON", "CON", "fisico", 2, false),
+                                    ("Diplomacia", "CAR", "CAR", "fisico", 3, false),
+                                    ("Enganação", "CAR", "CAR", "fisico", 4, false),
+                                    ("Engenharia", "INT", "INT", "fisico", 5, false),
+                                    ("Furtividade", "DES", "DES", "fisico", 6, false),
+                                    ("História", "CONH", "CONH", "fisico", 7, false),
+                                    ("Informática", "INT", "INT", "fisico", 8, false),
+                                    ("Iniciativa", "DES", "DES", "fisico", 9, false),
+                                    ("Intimidação", "CAR", "CAR", "fisico", 10, false),
+                                    ("Intuição", "CONH", "CONH", "fisico", 11, false),
+                                    ("Investigação", "INT", "INT", "fisico", 12, false),
+                                    ("Jogatina", "CAR", "CAR", "fisico", 13, false),
+                                    ("Ladinagem", "DES", "DES", "fisico", 14, false),
+                                    ("Luta", "FOR", "FOR", "fisico", 15, true),
+                                    ("Manejo", "PRE_C", "PR.C", "fisico", 16, false),
+                                    ("Motivar", "CAR", "CAR", "fisico", 17, false),
+                                    ("Percepção", "DES", "DES", "fisico", 19, false),
+                                    ("Pilotagem", "CONH", "CONH", "fisico", 20, false),
+                                    ("Pontaria", "PRE_L", "PR.L", "fisico", 21, false),
+                                    ("Rastreamento", "INT", "INT", "fisico", 22, false),
+                                    ("Reflexos", "DES", "DES", "fisico", 23, false),
+                                    ("Resiliência", "CON", "CON", "fisico", 24, false),
+                                    ("Resistência", "CONH", "CONH", "fisico", 25, false),
+                                    ("Ofício", "CONH", "CONH", "fisico", 18, false),
+                                    ("Sensib. Psiônica", "PROF", "PROF", "psi", 26, false)
+                                };
+                                foreach (var p in periciasDossie)
+                                {
+                                    var pData = GetPericia(p.Nome, p.FallbackIdx);
+                                    <div class="skill-row" data-attr="@p.Attr" data-nvl="@p.Nvl"><span class="cell-tr"><input type="checkbox" checked="@pData.Treinado" class="neon-checkbox skill-tr" onchange="updateSkills()"></span><span class="cell-name">@p.Nome <span class="attr-tag">[@p.Tag]</span></span><input type="text" class="cell-num skill-attr" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-treino" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="text" class="cell-num skill-nvl" readonly tabindex="-1" value="0"><span class="math-sign">+</span><input type="number" class="cell-num skill-outros" value="@pData.Outros" oninput="updateSkills()"><span class="math-sign">=</span><input type="text" id="@(p.IsLuta ? "luta-total" : null)" class="cell-num skill-total total-highlight" readonly tabindex="-1" value="0"></div>
+                                }
+                            }
                         </div>
                     </div>
                 </div>
@@ -720,54 +804,18 @@
                     <div class="cyber-panel-bg"><div class="inner-line"></div></div>
                     <div class="cyber-panel-content scrollable-content">
                         <div class="cyber-table">
-                            <div class="cyber-table-row" style="border-bottom: 1px solid var(--neon-blue-dim); padding: 5px 0;">
-                                <span class="cyber-table-cell label" style="flex: 4;">
-                                    <textarea rows="2" placeholder="Situação 1..." style="min-height: 35px; font-size: 13px; padding:2px; border:none; border-bottom:1px dashed var(--neon-blue-glow); background:transparent;">@Model.Sanidades[0].Situacao</textarea>
-                                </span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">B<br><input type="radio" asp_for="Sanidades[0].Nivel" name="abalo_1" value="B" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">M<br><input type="radio" asp_for="Sanidades[0].Nivel" name="abalo_1" value="M" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">A<br><input type="radio" asp_for="Sanidades[0].Nivel" name="abalo_1" value="A" class="neon-checkbox"></span>
-                            </div>
-                            <div class="cyber-table-row" style="border-bottom: 1px solid var(--neon-blue-dim); padding: 5px 0;">
-                                <span class="cyber-table-cell label" style="flex: 4;">
-                                    <textarea rows="2" placeholder="Situação 2..." style="min-height: 35px; font-size: 13px; padding:2px; border:none; border-bottom:1px dashed var(--neon-blue-glow); background:transparent;">@Model.Sanidades[1].Situacao</textarea>
-                                </span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">B<br><input type="radio" asp_for="Sanidades[1].Nivel" name="abalo_2" value="B" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">M<br><input type="radio" asp_for="Sanidades[1].Nivel" name="abalo_2" value="M" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">A<br><input type="radio" asp_for="Sanidades[1].Nivel" name="abalo_2" value="A" class="neon-checkbox"></span>
-                            </div>
-                            <div class="cyber-table-row" style="border-bottom: 1px solid var(--neon-blue-dim); padding: 5px 0;">
-                                <span class="cyber-table-cell label" style="flex: 4;">
-                                    <textarea rows="2" placeholder="Situação 3..." style="min-height: 35px; font-size: 13px; padding:2px; border:none; border-bottom:1px dashed var(--neon-blue-glow); background:transparent;">@Model.Sanidades[2].Situacao</textarea>
-                                </span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">B<br><input type="radio" asp_for="Sanidades[2].Nivel" name="abalo_3" value="B" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">M<br><input type="radio" asp_for="Sanidades[2].Nivel" name="abalo_3" value="M" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">A<br><input type="radio" asp_for="Sanidades[2].Nivel" name="abalo_3" value="A" class="neon-checkbox"></span>
-                            </div>
-                            <div class="cyber-table-row" style="border-bottom: 1px solid var(--neon-blue-dim); padding: 5px 0;">
-                                <span class="cyber-table-cell label" style="flex: 4;">
-                                    <textarea rows="2" placeholder="Situação 4..." style="min-height: 35px; font-size: 13px; padding:2px; border:none; border-bottom:1px dashed var(--neon-blue-glow); background:transparent;">@Model.Sanidades[3].Situacao</textarea>
-                                </span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">B<br><input type="radio" asp_for="Sanidades[3].Nivel" name="abalo_4" value="B" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">M<br><input type="radio" asp_for="Sanidades[3].Nivel" name="abalo_4" value="M" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">A<br><input type="radio" asp_for="Sanidades[3].Nivel" name="abalo_4" value="A" class="neon-checkbox"></span>
-                            </div>
-                            <div class="cyber-table-row" style="border-bottom: 1px solid var(--neon-blue-dim); padding: 5px 0;">
-                                <span class="cyber-table-cell label" style="flex: 4;">
-                                    <textarea rows="2" placeholder="Situação 5..." style="min-height: 35px; font-size: 13px; padding:2px; border:none; border-bottom:1px dashed var(--neon-blue-glow); background:transparent;">@Model.Sanidades[4].Situacao</textarea>
-                                </span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">B<br><input type="radio" asp_for="Sanidades[4].Nivel" name="abalo_5" value="B" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">M<br><input type="radio" asp_for="Sanidades[4].Nivel" name="abalo_5" value="M" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">A<br><input type="radio" asp_for="Sanidades[4].Nivel" name="abalo_5" value="A" class="neon-checkbox"></span>
-                            </div>
-                            <div class="cyber-table-row" style="border-bottom: 1px solid var(--neon-blue-dim); padding: 5px 0;">
-                                <span class="cyber-table-cell label" style="flex: 4;">
-                                    <textarea rows="2" placeholder="Situação 6..." style="min-height: 35px; font-size: 13px; padding:2px; border:none; border-bottom:1px dashed var(--neon-blue-glow); background:transparent;">@Model.Sanidades[5].Situacao</textarea>
-                                </span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">B<br><input type="radio" asp_for="Sanidades[5].Nivel" name="abalo_6" value="B" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">M<br><input type="radio" asp_for="Sanidades[5].Nivel" name="abalo_6" value="M" class="neon-checkbox"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">A<br><input type="radio" asp_for="Sanidades[5].Nivel" name="abalo_6" value="A" class="neon-checkbox"></span>
-                            </div>
+                            @for (int i = 0; i < 6; i++)
+                            {
+                                var san = GetSanidade(i);
+                                <div class="cyber-table-row" style="border-bottom: 1px solid var(--neon-blue-dim); padding: 5px 0;">
+                                    <span class="cyber-table-cell label" style="flex: 4;">
+                                        <textarea rows="2" placeholder="Situação @(i + 1)..." style="min-height: 35px; font-size: 13px; padding:2px; border:none; border-bottom:1px dashed var(--neon-blue-glow); background:transparent;">@san.Situacao</textarea>
+                                    </span>
+                                    <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">B<br><input type="radio" name="abalo_@(i + 1)" value="B" class="neon-checkbox"></span>
+                                    <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">M<br><input type="radio" name="abalo_@(i + 1)" value="M" class="neon-checkbox"></span>
+                                    <span class="cyber-table-cell" style="flex: 0.5; color:var(--text-label); font-size:9px;">A<br><input type="radio" name="abalo_@(i + 1)" value="A" class="neon-checkbox"></span>
+                                </div>
+                            }
                         </div>
                     </div>
                 </div>
@@ -973,27 +1021,31 @@
     <!-- SCRIPT PARA CÁLCULO E LÓGICA GERAL -->
     <script>
 
+            function getCsrfToken() {
+                return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+            }
+
             let isInfoMode = false;
             let editRowRef = null; // Referência global para a linha sendo editada
             let imgSave = false;
 
-            document.getElementById("ficha-origem").value = "@Html.Raw(Model.Origem)";
-            document.getElementById("ficha-classe").value = "@Html.Raw(Model.Classe)";
-            document.getElementById("ficha-patente").value = "@Html.Raw(Model.Patente)";
-            document.getElementById("ficha-status").value = "@Html.Raw(Model.Status)";
+            document.getElementById("ficha-origem").value = @Json.Serialize(Model.Origem ?? "Adotado pela SCARE");
+            document.getElementById("ficha-classe").value = @Json.Serialize(Model.Classe ?? "Pessoa Normal");
+            document.getElementById("ficha-patente").value = @Json.Serialize(Model.Patente ?? "Carmesim");
+            document.getElementById("ficha-status").value = @Json.Serialize(Model.Status ?? "Ativo");
 
-            document.getElementById("rank-pos-det").value = "@Model.Emocoes[0].Ranking";
-            document.getElementById("rank-pos-ent").value = "@Model.Emocoes[1].Ranking";
-            document.getElementById("rank-pos-auto").value = "@Model.Emocoes[2].Ranking";
-            document.getElementById("rank-pos-calm").value = "@Model.Emocoes[3].Ranking";
-            document.getElementById("rank-pos-pac").value = "@Model.Emocoes[4].Ranking";
-            document.getElementById("rank-pos-alt").value = "@Model.Emocoes[5].Ranking";
-            document.getElementById("rank-neg-rai").value = "@Model.Emocoes[6].Ranking";
-            document.getElementById("rank-neg-ans").value = "@Model.Emocoes[7].Ranking";
-            document.getElementById("rank-neg-ego").value = "@Model.Emocoes[8].Ranking";
-            document.getElementById("rank-neg-fri").value = "@Model.Emocoes[9].Ranking";
-            document.getElementById("rank-neg-obs").value = "@Model.Emocoes[10].Ranking";
-            document.getElementById("rank-neg-sac").value = "@Model.Emocoes[11].Ranking";
+            document.getElementById("rank-pos-det").value = @Json.Serialize(GetEmocaoRanking("Determinação", 0));
+            document.getElementById("rank-pos-ent").value = @Json.Serialize(GetEmocaoRanking("Entusiasmo", 1));
+            document.getElementById("rank-pos-auto").value = @Json.Serialize(GetEmocaoRanking("Autopreservação", 2));
+            document.getElementById("rank-pos-calm").value = @Json.Serialize(GetEmocaoRanking("Calma", 3));
+            document.getElementById("rank-pos-pac").value = @Json.Serialize(GetEmocaoRanking("Paciência", 4));
+            document.getElementById("rank-pos-alt").value = @Json.Serialize(GetEmocaoRanking("Altruísmo", 5));
+            document.getElementById("rank-neg-rai").value = @Json.Serialize(GetEmocaoRanking("Raiva", 6));
+            document.getElementById("rank-neg-ans").value = @Json.Serialize(GetEmocaoRanking("Ansiedade", 7));
+            document.getElementById("rank-neg-ego").value = @Json.Serialize(GetEmocaoRanking("Egoísmo", 8));
+            document.getElementById("rank-neg-fri").value = @Json.Serialize(GetEmocaoRanking("Frieza", 9));
+            document.getElementById("rank-neg-obs").value = @Json.Serialize(GetEmocaoRanking("Obsessão", 10));
+            document.getElementById("rank-neg-sac").value = @Json.Serialize(GetEmocaoRanking("Sacrifício", 11));
 
 
             function toggleInfo() {
@@ -1305,12 +1357,12 @@
 
             function inicializarSanidade() {
                 const niveis = [
-                    @Html.Raw(JsonSerializer.Serialize(Model.Sanidades[0].Nivel)),
-                    @Html.Raw(JsonSerializer.Serialize(Model.Sanidades[1].Nivel)),
-                    @Html.Raw(JsonSerializer.Serialize(Model.Sanidades[2].Nivel)),
-                    @Html.Raw(JsonSerializer.Serialize(Model.Sanidades[3].Nivel)),
-                    @Html.Raw(JsonSerializer.Serialize(Model.Sanidades[4].Nivel)),
-                    @Html.Raw(JsonSerializer.Serialize(Model.Sanidades[5].Nivel))
+                    @Json.Serialize(GetSanidade(0).Nivel),
+                    @Json.Serialize(GetSanidade(1).Nivel),
+                    @Json.Serialize(GetSanidade(2).Nivel),
+                    @Json.Serialize(GetSanidade(3).Nivel),
+                    @Json.Serialize(GetSanidade(4).Nivel),
+                    @Json.Serialize(GetSanidade(5).Nivel)
                 ];
 
                 niveis.forEach((nivel, index) => {
@@ -1349,9 +1401,9 @@
                         });
                     }
                 }else{
-                    fileName = "@Model.Image_Name";
-                    let rawBase64 = "@Html.Raw(Model.Image_Data != null ? Convert.ToBase64String(Model.Image_Data) : "")";
-                    
+                    fileName = @Json.Serialize(Model.Image_Name);
+                    let rawBase64 = @Json.Serialize(Model.Image_Data != null ? Convert.ToBase64String(Model.Image_Data) : "");
+
                     base64 = rawBase64 === "" ? null : rawBase64;
                 }
 
@@ -1492,6 +1544,7 @@
                         method: 'PUT',
                         headers: {
                             'Content-Type': 'application/json',
+                            'RequestVerificationToken': getCsrfToken()
                         },
                         body: JSON.stringify(data)
                     });
@@ -1506,6 +1559,142 @@
                     console.error('Erro:', error);
                     alert('Falha na comunicação com o servidor.');
                 }
+            }
+
+            // ==========================================
+            // Helpers seguros para criação de linhas DOM
+            // ==========================================
+            function buildItemRow(id, nome, qtd, editHandler) {
+                const newRow = document.createElement('div');
+                newRow.className = 'cyber-table-row';
+                newRow.style.padding = '5px 0';
+                newRow.style.borderBottom = '1px solid var(--neon-blue-dim)';
+
+                const cellName = document.createElement('span');
+                cellName.className = 'cyber-table-cell';
+                cellName.style.flex = '3';
+                const btnEdit = document.createElement('button');
+                btnEdit.type = 'button';
+                btnEdit.className = 'item-name-btn';
+                btnEdit.textContent = nome;
+                btnEdit.addEventListener('click', () => editHandler(btnEdit));
+                cellName.appendChild(btnEdit);
+
+                const cellId = document.createElement('span');
+                cellId.className = 'cyber-table-cell';
+                cellId.style.display = 'none';
+                const inpId = document.createElement('input');
+                inpId.type = 'number';
+                inpId.readOnly = true;
+                inpId.value = id;
+                inpId.className = 'input-line val-id';
+                cellId.appendChild(inpId);
+
+                const cellQtd = document.createElement('span');
+                cellQtd.className = 'cyber-table-cell';
+                cellQtd.style.flex = '1';
+                const inpQtd = document.createElement('input');
+                inpQtd.type = 'number';
+                inpQtd.readOnly = true;
+                inpQtd.value = qtd;
+                inpQtd.className = 'input-line val-qtd';
+                cellQtd.appendChild(inpQtd);
+
+                const cellDel = document.createElement('span');
+                cellDel.className = 'cyber-table-cell';
+                cellDel.style.flex = '0.5';
+                const btnDel = document.createElement('button');
+                btnDel.type = 'button';
+                btnDel.className = 'btn-delete';
+                btnDel.textContent = '✖';
+                btnDel.addEventListener('click', () => deleteRow(btnDel));
+                cellDel.appendChild(btnDel);
+
+                newRow.append(cellName, cellId, cellQtd, cellDel);
+                return newRow;
+            }
+
+            function buildHabilidadeRow(id, payload) {
+                const newRow = document.createElement('div');
+                newRow.className = 'cyber-table-row';
+                newRow.style.padding = '5px 0';
+                newRow.style.borderBottom = '1px solid var(--neon-blue-dim)';
+
+                const makeCell = (flex, extraStyle) => {
+                    const span = document.createElement('span');
+                    span.className = 'cyber-table-cell';
+                    if (flex !== null) span.style.flex = String(flex);
+                    if (extraStyle) Object.assign(span.style, extraStyle);
+                    return span;
+                };
+
+                const cellName = makeCell(2);
+                const btnEdit = document.createElement('button');
+                btnEdit.type = 'button';
+                btnEdit.className = 'item-name-btn';
+                btnEdit.textContent = payload.Habilidade;
+                btnEdit.addEventListener('click', () => editHabilidade(btnEdit));
+                cellName.appendChild(btnEdit);
+
+                const cellId = makeCell(null, { display: 'none' });
+                const inpId = document.createElement('input');
+                inpId.type = 'number';
+                inpId.readOnly = true;
+                inpId.value = id;
+                inpId.className = 'input-line val-id';
+                cellId.appendChild(inpId);
+
+                const cellCusto = makeCell(0.5);
+                const inpCusto = document.createElement('input');
+                inpCusto.type = 'number';
+                inpCusto.readOnly = true;
+                inpCusto.value = payload.Custo;
+                inpCusto.className = 'input-line val-custo';
+                cellCusto.appendChild(inpCusto);
+
+                const cellAlcance = makeCell(0.6);
+                const inpAlcance = document.createElement('input');
+                inpAlcance.type = 'number';
+                inpAlcance.readOnly = true;
+                inpAlcance.value = payload.Alcance;
+                inpAlcance.className = 'input-line val-alcance';
+                cellAlcance.appendChild(inpAlcance);
+
+                const makeCheckCell = (cls, checked) => {
+                    const cell = makeCell(0.8);
+                    const chk = document.createElement('input');
+                    chk.type = 'checkbox';
+                    chk.readOnly = true;
+                    chk.checked = !!checked;
+                    chk.className = `neon-checkbox ${cls}`;
+                    cell.appendChild(chk);
+                    return cell;
+                };
+
+                const cellAprim = makeCheckCell('val-aprimorado', payload.Aprimorado);
+
+                const cellEfeito = makeCell(4, { paddingLeft: '10px' });
+                const txtEfeito = document.createElement('textarea');
+                txtEfeito.rows = 3;
+                txtEfeito.className = 'val-efeito';
+                txtEfeito.readOnly = true;
+                txtEfeito.style.cssText = 'min-height: 35px; font-size: 13px; line-height: 1; border: none; border-bottom: 1px solid var(--neon-blue-glow); background: transparent; padding: 2px;';
+                txtEfeito.value = payload.Efeito;
+                cellEfeito.appendChild(txtEfeito);
+
+                const cellArma = makeCheckCell('val-arma', payload.Arma);
+                const cellAcao = makeCheckCell('val-acao', payload.Acao);
+
+                const cellDel = makeCell(0.5);
+                const btnDel = document.createElement('button');
+                btnDel.type = 'button';
+                btnDel.className = 'btn-delete';
+                btnDel.textContent = '✖';
+                btnDel.addEventListener('click', () => deleteRow(btnDel));
+                cellDel.appendChild(btnDel);
+
+                newRow.append(cellName, cellId, cellCusto, cellAlcance, cellAprim, cellEfeito, cellArma, cellAcao, cellDel);
+                return newRow;
             }
 
             // ==========================================
@@ -1541,14 +1730,20 @@
                         // ADICIONAR (POST)
                         response = await fetch(`/Agentes/AdicionarItem/${idPersonagemAtual}`, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'RequestVerificationToken': getCsrfToken()
+                            },
                             body: JSON.stringify(payload)
                         });
                     } else {
                         // EDITAR (PUT)
-                        response = await fetch(`/Agentes/EditarItem/${idItem}`, {
+                        response = await fetch(`/Agentes/EditarItem/${idItem}?idPersonagem=${idPersonagemAtual}`, {
                             method: 'PUT',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'RequestVerificationToken': getCsrfToken()
+                            },
                             body: JSON.stringify(payload)
                         });
                     }
@@ -1557,17 +1752,7 @@
                         if (idItem === 0) {
                             const data = await response.json();
                             const table = document.querySelector('#inventario-table');
-                            const newRow = document.createElement('div');
-                            newRow.className = 'cyber-table-row';
-                            newRow.style.padding = '5px 0';
-                            newRow.style.borderBottom = '1px solid var(--neon-blue-dim)';
-                            newRow.innerHTML = `
-                                <span class="cyber-table-cell" style="flex: 3;"><button type="button" class="item-name-btn" onclick="editInventario(this)">${nomeItem}</button></span>
-                                <span class="cyber-table-cell" style="display:none"><input type="number" readonly value="${data.id}" class="input-line val-id"></span>
-                                <span class="cyber-table-cell" style="flex: 1;"><input type="number" readonly value="${payload.Qtd}" class="input-line val-qtd"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5;"><button type="button" class="btn-delete" onclick="deleteRow(this)">✖</button></span>
-                            `;
-                            table.appendChild(newRow);
+                            table.appendChild(buildItemRow(data.id, nomeItem, payload.Qtd, editInventario));
                         } else {
                             // Se foi edição, apenas alteramos os valores na linha que já existe
                             editRowRef.querySelector('.item-name-btn').innerText = nomeItem;
@@ -1605,13 +1790,19 @@
                     if (idItem === 0) {
                         response = await fetch(`/Agentes/AdicionarItem/${idPersonagemAtual}`, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'RequestVerificationToken': getCsrfToken()
+                            },
                             body: JSON.stringify(payload)
                         });
                     } else {
-                        response = await fetch(`/Agentes/EditarItem/${idItem}`, {
+                        response = await fetch(`/Agentes/EditarItem/${idItem}?idPersonagem=${idPersonagemAtual}`, {
                             method: 'PUT',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'RequestVerificationToken': getCsrfToken()
+                            },
                             body: JSON.stringify(payload)
                         });
                     }
@@ -1620,17 +1811,7 @@
                         if (idItem === 0) {
                             const data = await response.json();
                             const table = document.querySelector('#equipamentos-table');
-                            const newRow = document.createElement('div');
-                            newRow.className = 'cyber-table-row';
-                            newRow.style.padding = '5px 0';
-                            newRow.style.borderBottom = '1px solid var(--neon-blue-dim)';
-                            newRow.innerHTML = `
-                                <span class="cyber-table-cell" style="flex: 3;"><button type="button" class="item-name-btn" onclick="editEquipamento(this)">${nomeItem}</button></span>
-                                <span class="cyber-table-cell" style="display:none"><input type="number" readonly value="${data.id}" class="input-line val-id"></span>
-                                <span class="cyber-table-cell" style="flex: 1;"><input type="number" readonly value="${payload.Qtd}" class="input-line val-qtd"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5;"><button type="button" class="btn-delete" onclick="deleteRow(this)">✖</button></span>
-                            `;
-                            table.appendChild(newRow);
+                            table.appendChild(buildItemRow(data.id, nomeItem, payload.Qtd, editEquipamento));
                         } else {
                             editRowRef.querySelector('.item-name-btn').innerText = nomeItem;
                             editRowRef.querySelector('.val-qtd').value = payload.Qtd;
@@ -1671,44 +1852,28 @@
                     if (idHabilidade === 0) {
                         response = await fetch(`/Agentes/AdicionarHabilidade/${idPersonagemAtual}`, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'RequestVerificationToken': getCsrfToken()
+                            },
                             body: JSON.stringify(payload)
                         });
                     } else {
-                        response = await fetch(`/Agentes/EditarHabilidade/${idHabilidade}`, {
+                        response = await fetch(`/Agentes/EditarHabilidade/${idHabilidade}?idPersonagem=${idPersonagemAtual}`, {
                             method: 'PUT',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'RequestVerificationToken': getCsrfToken()
+                            },
                             body: JSON.stringify(payload)
                         });
                     }
 
                     if (response.ok) {
-                        const aprimoradoCheck = payload.Aprimorado ? "checked" : "";
-                        const armaCheck = payload.Arma ? "checked" : "";
-                        const acaoCheck = payload.Acao ? "checked" : "";
-
                         if (idHabilidade === 0) {
                             const data = await response.json();
                             const table = document.querySelector('#habilidades-list .cyber-table');
-                            const newRow = document.createElement('div');
-                            newRow.className = 'cyber-table-row';
-                            newRow.style.padding = '5px 0';
-                            newRow.style.borderBottom = '1px solid var(--neon-blue-dim)';
-
-                            newRow.innerHTML = `
-                                <span class="cyber-table-cell" style="flex: 2;"><button type="button" class="item-name-btn" onclick="editHabilidade(this)">${payload.Habilidade}</button></span>
-                                <span class="cyber-table-cell" style="display:none"><input type="number" readonly value="${data.id}" class="input-line val-id"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5;"><input type="number" readonly value="${payload.Custo}" class="input-line val-custo"></span>
-                                <span class="cyber-table-cell" style="flex: 0.6;"><input type="number" readonly class="input-line val-alcance" value="${payload.Alcance}"></span>
-                                <span class="cyber-table-cell" style="flex: 0.8;"><input type="checkbox" readonly ${aprimoradoCheck} class="neon-checkbox val-aprimorado"></span>
-                                <span class="cyber-table-cell" style="flex: 4; padding-left: 10px;">
-                                    <textarea rows="3" class="val-efeito" readonly style="min-height: 35px; font-size: 13px; line-height: 1; border: none; border-bottom: 1px solid var(--neon-blue-glow); background: transparent; padding: 2px;">${payload.Efeito}</textarea>
-                                </span>
-                                <span class="cyber-table-cell" style="flex: 0.8;"><input type="checkbox" readonly ${armaCheck} class="neon-checkbox val-arma"></span>
-                                <span class="cyber-table-cell" style="flex: 0.8;"><input type="checkbox" readonly ${acaoCheck} class="neon-checkbox val-acao"></span>
-                                <span class="cyber-table-cell" style="flex: 0.5;"><button type="button" class="btn-delete" onclick="deleteRow(this)">✖</button></span>
-                            `;
-                            table.appendChild(newRow);
+                            table.appendChild(buildHabilidadeRow(data.id, payload));
                         } else {
                             editRowRef.querySelector('.item-name-btn').innerText = payload.Habilidade;
                             editRowRef.querySelector('.val-custo').value = payload.Custo;
@@ -1736,6 +1901,7 @@
                 const row = btn.closest('.cyber-table-row');
                 const idInput = row.querySelector('.val-id');
                 const id = idInput ? parseInt(idInput.value) : 0;
+                const idPersonagemAtual = @(Model.Id ?? 0);
 
                 // Se a linha tem ID 0 (algo falhou na criação), só remove visualmente
                 if (id === 0) {
@@ -1751,14 +1917,17 @@
                 // Verifica de qual painel veio o clique para direcionar à Rota correta
                 const isHabilidade = row.closest('#habilidades-list') !== null;
                 const endpoint = isHabilidade
-                    ? `/Agentes/DeletarHabilidade/${id}`
-                    : `/Agentes/DeletarItem/${id}`;
+                    ? `/Agentes/DeletarHabilidade/${id}?idPersonagem=${idPersonagemAtual}`
+                    : `/Agentes/DeletarItem/${id}?idPersonagem=${idPersonagemAtual}`;
 
                 btn.disabled = true; // Desabilita o "X" para evitar duplo clique
 
                 try {
                     const response = await fetch(endpoint, {
-                        method: 'DELETE'
+                        method: 'DELETE',
+                        headers: {
+                            'RequestVerificationToken': getCsrfToken()
+                        }
                     });
 
                     if (response.ok) {
@@ -1806,7 +1975,10 @@
                 try {
 
                     const response = await fetch(`/Agentes/DeletarAgente/${idPersonagem}`, {
-                        method: 'DELETE'
+                        method: 'DELETE',
+                        headers: {
+                            'RequestVerificationToken': getCsrfToken()
+                        }
                     });
 
                     if (response.ok) {

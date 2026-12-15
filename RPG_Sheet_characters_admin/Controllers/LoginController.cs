@@ -1,68 +1,97 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using NpgsqlTypes;
-using System.Data;
 using RPG_Sheet_characters_admin.Helpers;
 using RPG_Sheet_characters_admin.Models;
-using Microsoft.AspNetCore.Identity;
+using System.Diagnostics;
 using System.Security.Claims;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication;
 
 namespace RPG_Sheet_characters_admin.Controllers
 {
     public class LoginController : Controller
     {
         private readonly ScareContext _context;
+        private readonly ILogger<LoginController> _logger;
         private readonly PasswordHasher<UsuarioModel> _hasher = new();
 
-        public LoginController(ScareContext context)
+        public LoginController(ScareContext context, ILogger<LoginController> logger)
         {
             _context = context;
+            _logger = logger;
         }
 
         [HttpGet]
+        [AllowAnonymous]
         public IActionResult Login()
         {
             return View("Login", new LoginModel());
         }
 
         [HttpPost]
-        public async Task<IActionResult> Login(LoginModel model) {
-
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting("auth")]
+        public async Task<IActionResult> Login(LoginModel model)
+        {
             if (!ModelState.IsValid) return View(model);
 
             var user = await _context.Usuarios.FirstOrDefaultAsync(u => u.Usuario == model.Usuario);
 
             var senhaok = user != null && _hasher.VerifyHashedPassword(user, user.Senha, model.Senha) != PasswordVerificationResult.Failed;
 
-            if (!senhaok) {
+            if (!senhaok)
+            {
                 ModelState.AddModelError(string.Empty, "Usuário ou senha inválidos.");
                 return View(model);
             }
 
+            var role = string.Equals(user!.Tipo?.Trim(), CharacterAuthorizationHelper.RoleMestre, StringComparison.OrdinalIgnoreCase)
+                ? CharacterAuthorizationHelper.RoleMestre
+                : CharacterAuthorizationHelper.RoleJogador;
+
             var claims = new List<Claim>
             {
-                new(ClaimTypes.Name, user!.Usuario),
-                new(ClaimTypes.Email, user!.Email)
+                new(ClaimTypes.Name, user.Usuario),
+                new(ClaimTypes.Email, user.Email),
+                new(ClaimTypes.Role, role)
             };
 
             var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-            await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+            var authProperties = new AuthenticationProperties
+            {
+                IsPersistent = false,
+                ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8)
+            };
 
-            return RedirectToAction("Listagem", "Agentes", new List<CriarFichaModel>());
+            await HttpContext.SignInAsync(
+                CookieAuthenticationDefaults.AuthenticationScheme,
+                new ClaimsPrincipal(identity),
+                authProperties);
 
+            return RedirectToAction("Listagem", "Agentes");
         }
 
         [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> Register(RegisterModel model)
         {
-            if(!ModelState.IsValid) return View("Login", new LoginModel());
+            if (!ModelState.IsValid)
+            {
+                ViewBag.ShowRegister = true;
+                return View("Login", new LoginModel());
+            }
 
             var exist = await _context.Usuarios.AnyAsync(u => u.Usuario == model.Usuario || u.Email == model.Email);
 
-            if (exist) { 
+            if (exist)
+            {
                 ModelState.AddModelError(string.Empty, "Usuário ou e-mail já cadastrado.");
                 ViewBag.ShowRegister = true;
                 return View("Login", new LoginModel());
@@ -79,7 +108,6 @@ namespace RPG_Sheet_characters_admin.Controllers
 
             try
             {
-
                 await _context.Database.ExecuteSqlRawAsync(
                     "CALL sp_signup(@p_email, @p_senha, @p_usuario)", parametros
                 );
@@ -87,25 +115,33 @@ namespace RPG_Sheet_characters_admin.Controllers
                 TempData["Mensagem"] = "Cadastro realizado! Faça login para continuar.";
 
                 return RedirectToAction("Login");
-
-            }catch (Exception ex)
+            }
+            catch (Exception ex)
             {
-                ModelState.AddModelError(string.Empty, $"Erro ao Alistar Agente {model.Usuario}: {ex.Message}");
+                _logger.LogError(ex, "Erro ao cadastrar agente {Usuario}.", model.Usuario);
+                ModelState.AddModelError(string.Empty, "Não foi possível concluir o alistamento. Tente novamente.");
                 ViewBag.ShowRegister = true;
-                Console.WriteLine($"Erro ao Alistar Agente {model.Usuario}: {ex.Message}");
                 return View("Login", new LoginModel());
             }
-
-
         }
 
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Logout()
         {
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return RedirectToAction("Login", new LoginModel());
         }
 
-
+        [AllowAnonymous]
+        [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+        public IActionResult Error()
+        {
+            return View("Error", new ErrorViewModel
+            {
+                RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier
+            });
+        }
     }
 }
 

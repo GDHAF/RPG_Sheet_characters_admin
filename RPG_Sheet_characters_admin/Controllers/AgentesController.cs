@@ -4,10 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using NpgsqlTypes;
-using System.Data;
-using System.Text.Json;
 using RPG_Sheet_characters_admin.Helpers;
 using RPG_Sheet_characters_admin.Models;
+using System.Data;
+using System.Text.Json;
 
 namespace RPG_Sheet_characters_admin.Controllers
 {
@@ -15,10 +15,12 @@ namespace RPG_Sheet_characters_admin.Controllers
     public class AgentesController : Controller
     {
         private readonly ScareContext _context;
+        private readonly ILogger<AgentesController> _logger;
 
-        public AgentesController(ScareContext context)
+        public AgentesController(ScareContext context, ILogger<AgentesController> logger)
         {
             _context = context;
+            _logger = logger;
         }
 
         // =-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -32,14 +34,12 @@ namespace RPG_Sheet_characters_admin.Controllers
         [HttpGet]
         public async Task<IActionResult> Listagem()
         {
-
             var agentes = new List<CriarFichaModel>();
 
             try
             {
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-
                     comando.CommandText = "SELECT id, nome, cod_agente, patente, estatus, image_name, image_data FROM fn_listar_agentes(@p_jogador);";
                     comando.CommandType = CommandType.Text;
                     comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
@@ -67,21 +67,17 @@ namespace RPG_Sheet_characters_admin.Controllers
                             agentes.Add(agente);
                         }
                     }
-                    
-
                 }
-
-
             }
             catch (Exception ex)
             {
-                ModelState.AddModelError(string.Empty, $"Erro ao listar Agentes: {ex.Message}");
+                _logger.LogError(ex, "Erro ao listar agentes para o usuário {Usuario}.", User.Identity?.Name);
+                ModelState.AddModelError(string.Empty, "Não foi possível carregar a listagem de agentes.");
                 return View("Banco-de-Agentes", agentes);
             }
 
             return View("Banco-de-Agentes", agentes);
         }
-
 
         // =-=-=-==-=-=-=-=-=-=-=-=-=-=-=-=-=-
         //               Ficha
@@ -90,180 +86,143 @@ namespace RPG_Sheet_characters_admin.Controllers
         [HttpGet]
         public async Task<IActionResult> Agente(int id)
         {
+            if (id <= 0)
+            {
+                return BadRequest();
+            }
+
             var model = new CriarFichaModel();
 
             try
             {
-                using (var comando = _context.Database.GetDbConnection().CreateCommand())
+                using var doc = await CharacterAuthorizationHelper.LoadCharacterJsonAsync(_context, id);
+                if (doc == null)
                 {
-                    comando.CommandText = "SELECT fn_buscar_personagem(@p_id_personagem)::text;";
-                    comando.CommandType = CommandType.Text;
-                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
-                    comando.Parameters.Add(PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, id));
+                    return NotFound();
+                }
 
-                    if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
+                var root = doc.RootElement;
+                var owner = CharacterAuthorizationHelper.ExtractOwner(root);
+                if (!CharacterAuthorizationHelper.CanAccessCharacter(User, owner))
+                {
+                    return Forbid();
+                }
+
+                var pEl = root.GetProperty("personagem");
+
+                model.Id = CharacterAuthorizationHelper.GetInt(pEl, "id");
+                model.Jogador = owner;
+                model.Cod_Agente = CharacterAuthorizationHelper.GetString(pEl, "cod_agente");
+                model.Nome = CharacterAuthorizationHelper.GetString(pEl, "nome") ?? string.Empty;
+                model.Nivel_Fis = CharacterAuthorizationHelper.GetInt(pEl, "nivel_fisico");
+                model.Nivel_Psi = CharacterAuthorizationHelper.GetInt(pEl, "nivel_psi");
+                model.Origem = CharacterAuthorizationHelper.GetString(pEl, "origem");
+                model.Idade = CharacterAuthorizationHelper.GetInt(pEl, "idade");
+                model.Classe = CharacterAuthorizationHelper.GetString(pEl, "classe");
+                model.Patente = CharacterAuthorizationHelper.GetString(pEl, "patente");
+                model.Equipe = CharacterAuthorizationHelper.GetString(pEl, "equipe");
+                model.Status = CharacterAuthorizationHelper.GetString(pEl, "estatus");
+                model.Descricao = CharacterAuthorizationHelper.GetString(pEl, "descricao");
+                model.Historia = CharacterAuthorizationHelper.GetString(pEl, "historia");
+                model.Notes = CharacterAuthorizationHelper.GetString(pEl, "notes");
+                model.Infracoes = CharacterAuthorizationHelper.GetString(pEl, "infra");
+                model.Armadura = CharacterAuthorizationHelper.GetString(pEl, "armadura");
+                model.Arma = CharacterAuthorizationHelper.GetString(pEl, "arma");
+                model.Def_arma = CharacterAuthorizationHelper.GetInt(pEl, "def_arma");
+                model.Alcance = CharacterAuthorizationHelper.GetInt(pEl, "alcance");
+                model.Esquivar = CharacterAuthorizationHelper.GetString(pEl, "esquivar");
+                model.Atacar = CharacterAuthorizationHelper.GetString(pEl, "atacar");
+                model.Interromper = CharacterAuthorizationHelper.GetString(pEl, "interromper");
+                model.Dano = CharacterAuthorizationHelper.GetString(pEl, "dano");
+                model.Oficio = CharacterAuthorizationHelper.GetString(pEl, "oficios");
+                model.Proficiencia = CharacterAuthorizationHelper.GetString(pEl, "proficiencias");
+                model.Image_Name = CharacterAuthorizationHelper.GetString(pEl, "image_name");
+
+                var imageBase64 = CharacterAuthorizationHelper.GetString(pEl, "image_data_base64");
+                model.Image_Data = string.IsNullOrWhiteSpace(imageBase64)
+                    ? null
+                    : Convert.FromBase64String(imageBase64);
+
+                foreach (var el in CharacterAuthorizationHelper.GetArray(root, "atributos"))
+                {
+                    model.Atributos.Add(new AtributoFormItem
                     {
-                        await comando.Connection.OpenAsync();
-                    }
+                        Atributo = CharacterAuthorizationHelper.GetString(el, "atributo"),
+                        Pontos = CharacterAuthorizationHelper.GetInt(el, "pontos")
+                    });
+                }
 
-                    var jsonResult = await comando.ExecuteScalarAsync() as string;
-                    if (string.IsNullOrWhiteSpace(jsonResult))
+                foreach (var el in CharacterAuthorizationHelper.GetArray(root, "recursos_vitais"))
+                {
+                    model.Recursos.Add(new RecursoFormItem
                     {
-                        return NotFound();
-                    }
+                        TipoRecurso = CharacterAuthorizationHelper.GetString(el, "tipo_recurso"),
+                        Maximo = CharacterAuthorizationHelper.GetInt(el, "maximo"),
+                        Atual = CharacterAuthorizationHelper.GetInt(el, "atual")
+                    });
+                }
 
-                    using var doc = JsonDocument.Parse(jsonResult);
-                    var root = doc.RootElement;
-
-                    // ============================================================
-                    // 1. DADOS PRINCIPAIS + PERSONAGEM_INFO
-                    // ============================================================
-                    if (!root.TryGetProperty("personagem", out var pEl) || pEl.ValueKind != JsonValueKind.Object)
+                foreach (var el in CharacterAuthorizationHelper.GetArray(root, "ataques"))
+                {
+                    model.Ataques.Add(new AtaquesFormItem
                     {
-                        return NotFound();
-                    }
+                        Categoria = CharacterAuthorizationHelper.GetString(el, "categoria"),
+                        Tipo = CharacterAuthorizationHelper.GetString(el, "tipo"),
+                        Bonus = CharacterAuthorizationHelper.GetInt(el, "bonus"),
+                        Extra = CharacterAuthorizationHelper.GetString(el, "extra")
+                    });
+                }
 
-                    model.Id = GetInt(pEl, "id");
-                    model.Jogador = GetString(pEl, "jogador");
-                    model.Cod_Agente = GetString(pEl, "cod_agente");
-                    model.Nome = GetString(pEl, "nome") ?? string.Empty;
-                    model.Nivel_Fis = GetInt(pEl, "nivel_fisico");
-                    model.Nivel_Psi = GetInt(pEl, "nivel_psi");
-                    model.Origem = GetString(pEl, "origem");
-                    model.Idade = GetInt(pEl, "idade");
-                    model.Classe = GetString(pEl, "classe");
-                    model.Patente = GetString(pEl, "patente");
-                    model.Equipe = GetString(pEl, "equipe");
-                    model.Status = GetString(pEl, "estatus");
-                    model.Descricao = GetString(pEl, "descricao");
-                    model.Historia = GetString(pEl, "historia");
-                    model.Notes = GetString(pEl, "notes");
-                    model.Infracoes = GetString(pEl, "infra");
-                    model.Armadura = GetString(pEl, "armadura");
-                    model.Arma = GetString(pEl, "arma");
-                    model.Def_arma = GetInt(pEl, "def_arma");
-                    model.Alcance = GetInt(pEl, "alcance");
-                    model.Esquivar = GetString(pEl, "esquivar");
-                    model.Atacar = GetString(pEl, "atacar");
-                    model.Interromper = GetString(pEl, "interromper");
-                    model.Dano = GetString(pEl, "dano");
-                    model.Oficio = GetString(pEl, "oficios");
-                    model.Proficiencia = GetString(pEl, "proficiencias");
-                    model.Image_Name = GetString(pEl, "image_name");
-
-                    var imageBase64 = GetString(pEl, "image_data_base64");
-                    model.Image_Data = string.IsNullOrWhiteSpace(imageBase64)
-                        ? null
-                        : Convert.FromBase64String(imageBase64);
-
-                    // ============================================================
-                    // 2. ATRIBUTOS
-                    // ============================================================
-                    foreach (var el in GetArray(root, "atributos"))
+                foreach (var el in CharacterAuthorizationHelper.GetArray(root, "pericias"))
+                {
+                    model.Pericias.Add(new PericiaFormItem
                     {
-                        model.Atributos.Add(new AtributoFormItem
-                        {
-                            Atributo = GetString(el, "atributo"),
-                            Pontos = GetInt(el, "pontos")
-                        });
-                    }
+                        Pericia = CharacterAuthorizationHelper.GetString(el, "pericia"),
+                        Outros = CharacterAuthorizationHelper.GetInt(el, "outros"),
+                        Treinado = CharacterAuthorizationHelper.GetBool(el, "treinado")
+                    });
+                }
 
-                    // ============================================================
-                    // 3. RECURSOS VITAIS
-                    // ============================================================
-                    foreach (var el in GetArray(root, "recursos_vitais"))
+                foreach (var el in CharacterAuthorizationHelper.GetArray(root, "emocoes"))
+                {
+                    model.Emocoes.Add(new EmocoesFormItem
                     {
-                        model.Recursos.Add(new RecursoFormItem
-                        {
-                            TipoRecurso = GetString(el, "tipo_recurso"),
-                            Maximo = GetInt(el, "maximo"),
-                            Atual = GetInt(el, "atual")
-                        });
-                    }
+                        Emocao = CharacterAuthorizationHelper.GetString(el, "emocao"),
+                        Ranking = CharacterAuthorizationHelper.GetString(el, "ranking")
+                    });
+                }
 
-                    // ============================================================
-                    // 4. ATAQUES
-                    // ============================================================
-                    foreach (var el in GetArray(root, "ataques"))
+                AddItensFromArray(root, "inventario", model.Itens);
+                AddItensFromArray(root, "equipamentos", model.Itens);
+
+                foreach (var el in CharacterAuthorizationHelper.GetArray(root, "sanidade"))
+                {
+                    model.Sanidades.Add(new SituacoesFormItem
                     {
-                        model.Ataques.Add(new AtaquesFormItem
-                        {
-                            Categoria = GetString(el, "categoria"),
-                            Tipo = GetString(el, "tipo"),
-                            Bonus = GetInt(el, "bonus"),
-                            Extra = GetString(el, "extra")
-                        });
-                    }
+                        Situacao = CharacterAuthorizationHelper.GetString(el, "situacao"),
+                        Nivel = CharacterAuthorizationHelper.GetString(el, "nivel")
+                    });
+                }
 
-                    // ============================================================
-                    // 5. PERÍCIAS
-                    // ============================================================
-                    foreach (var el in GetArray(root, "pericias"))
+                foreach (var el in CharacterAuthorizationHelper.GetArray(root, "habilidades"))
+                {
+                    model.Habilidades.Add(new HabilidadeFormItem
                     {
-                        model.Pericias.Add(new PericiaFormItem
-                        {
-                            Pericia = GetString(el, "pericia"),
-                            Outros = GetInt(el, "outros"),
-                            Treinado = GetBool(el, "treinado")
-                        });
-                    }
-
-                    // ============================================================
-                    // 6. EMOÇÕES
-                    // ============================================================
-                    foreach (var el in GetArray(root, "emocoes"))
-                    {
-                        model.Emocoes.Add(new EmocoesFormItem
-                        {
-                            Emocao = GetString(el, "emocao"),
-                            Ranking = GetString(el, "ranking")
-                        });
-                    }
-
-                    // ============================================================
-                    // 7 e 8. INVENTÁRIO E EQUIPAMENTOS
-                    // ============================================================
-                    AddItensFromArray(root, "inventario", model.Itens);
-                    AddItensFromArray(root, "equipamentos", model.Itens);
-
-                    // ============================================================
-                    // 9. SANIDADE / SITUAÇÕES
-                    // ============================================================
-                    foreach (var el in GetArray(root, "sanidade"))
-                    {
-                        model.Sanidades.Add(new SituacoesFormItem
-                        {
-                            Situacao = GetString(el, "situacao"),
-                            Nivel = GetString(el, "nivel")
-                        });
-                    }
-
-                    // ============================================================
-                    // 10. HABILIDADES
-                    // ============================================================
-                    foreach (var el in GetArray(root, "habilidades"))
-                    {
-                        model.Habilidades.Add(new HabilidadeFormItem
-                        {
-                            Id = GetInt(el, "id_hability") ?? 0,
-                            Habilidade = GetString(el, "habilidade"),
-                            Custo = GetInt(el, "custo"),
-                            Alcance = GetInt(el, "alcance"),
-                            Aprimorado = GetBool(el, "aprimorar"),
-                            Efeito = GetString(el, "efeito"),
-                            Arma = GetBool(el, "arma"),
-                            Acao = GetBool(el, "acao")
-                        });
-                    }
+                        Id = CharacterAuthorizationHelper.GetInt(el, "id_hability") ?? 0,
+                        Habilidade = CharacterAuthorizationHelper.GetString(el, "habilidade"),
+                        Custo = CharacterAuthorizationHelper.GetInt(el, "custo"),
+                        Alcance = CharacterAuthorizationHelper.GetInt(el, "alcance"),
+                        Aprimorado = CharacterAuthorizationHelper.GetBool(el, "aprimorar"),
+                        Efeito = CharacterAuthorizationHelper.GetString(el, "efeito"),
+                        Arma = CharacterAuthorizationHelper.GetBool(el, "arma"),
+                        Acao = CharacterAuthorizationHelper.GetBool(el, "acao")
+                    });
                 }
             }
             catch (Exception ex)
             {
-                ModelState.AddModelError(
-                    string.Empty,
-                    $"Erro ao buscar Agente: {ex.Message}"
-                );
-
+                _logger.LogError(ex, "Erro ao carregar agente {PersonagemId} para o usuário {Usuario}.", id, User.Identity?.Name);
+                ModelState.AddModelError(string.Empty, "Erro ao buscar dados do agente.");
                 return View("Dossie", model);
             }
 
@@ -272,33 +231,47 @@ namespace RPG_Sheet_characters_admin.Controllers
 
         [HttpPut]
         [Route("Agentes/Atualizar")]
-        public async Task<IActionResult> Atualizar([FromBody] CriarFichaModel model)
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Atualizar([FromBody] CriarFichaModel? model)
         {
             if (model == null)
             {
-                var formatErrors = string.Join(" | ", ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage));
-                return BadRequest($"Falha na estrutura dos dados JSON recebidos. Detalhes: {formatErrors}");
+                return BadRequest("Falha na estrutura dos dados JSON recebidos.");
             }
 
-            if (model.Id == null || model.Id == 0)
+            if (model.Id == null || model.Id <= 0)
             {
                 return BadRequest("ID do personagem inválido.");
             }
 
+            if (!ModelState.IsValid)
+            {
+                return BadRequest("Dados inválidos para atualizar a ficha.");
+            }
+
             try
             {
-
-                if (!ModelState.IsValid)
+                var accessDenied = await EnsureCharacterAccessAsync(model.Id.Value);
+                if (accessDenied != null)
                 {
-                    return RedirectToAction("Agente", model.Id);
+                    return accessDenied;
                 }
 
                 byte[]? imageData = model.Image_Data;
                 string? imageName = model.Image_Name;
 
+                if (imageData != null && imageData.Length > 0)
+                {
+                    if (!ImageValidationHelper.TryValidate(imageData, out var imgError))
+                    {
+                        return BadRequest(imgError);
+                    }
+
+                    imageName = ImageValidationHelper.SanitizeFileName(imageName);
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-
                     comando.CommandText =
                         "CALL sp_atualizar_personagem(" +
                         "@p_id_personagem, @p_nome, @p_cod_agente, @p_nivel_fis, @p_nivel_psi, " +
@@ -384,19 +357,19 @@ namespace RPG_Sheet_characters_admin.Controllers
                     }
 
                     await comando.ExecuteNonQueryAsync();
-
                 }
 
                 return Ok(new { message = "Ficha salva com sucesso!" });
-
             }
             catch (PostgresException ex) when (ex.SqlState == "P0001")
             {
-                return NotFound(ex.MessageText);
+                _logger.LogWarning(ex, "Personagem {PersonagemId} não encontrado ao atualizar.", model.Id);
+                return NotFound("Personagem não encontrado.");
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Erro interno ao atualizar a ficha: {ex.Message}");
+                _logger.LogError(ex, "Erro ao atualizar ficha {PersonagemId} pelo usuário {Usuario}.", model.Id, User.Identity?.Name);
+                return StatusCode(500, "Erro interno ao atualizar a ficha.");
             }
         }
 
@@ -406,16 +379,22 @@ namespace RPG_Sheet_characters_admin.Controllers
 
         [HttpPost]
         [Route("Agentes/AdicionarItem/{idPersonagem}")]
-        public async Task<IActionResult> AdicionarItem(int idPersonagem, [FromBody] ItensFormItem model)
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> AdicionarItem(int idPersonagem, [FromBody] ItensFormItem? model)
         {
-            if (idPersonagem <= 0 || string.IsNullOrEmpty(model.Item))
+            if (idPersonagem <= 0 || model == null || string.IsNullOrWhiteSpace(model.Item))
                 return BadRequest("Dados inválidos ou Personagem não salvo.");
 
             try
             {
+                var accessDenied = await EnsureCharacterAccessAsync(idPersonagem);
+                if (accessDenied != null)
+                {
+                    return accessDenied;
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    // Chamando a Stored Procedure de Item
                     comando.CommandText = "CALL sp_add_item(@p_id_personagem, @p_tipo, @p_item, @p_qtd)";
                     comando.CommandType = CommandType.Text;
                     comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
@@ -428,10 +407,8 @@ namespace RPG_Sheet_characters_admin.Controllers
                     if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
-                    // Executa a Procedure
                     await comando.ExecuteNonQueryAsync();
 
-                    // Pega o ID gerado na sessão atual pelo PostgreSQL para devolver ao JavaScript
                     comando.CommandText = "SELECT lastval();";
                     comando.CommandType = CommandType.Text;
                     comando.Parameters.Clear();
@@ -442,22 +419,29 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Erro ao inserir item: {ex.Message}");
+                _logger.LogError(ex, "Erro ao inserir item no personagem {PersonagemId}.", idPersonagem);
+                return StatusCode(500, "Erro ao inserir item.");
             }
         }
 
         [HttpPost]
         [Route("Agentes/AdicionarHabilidade/{idPersonagem}")]
-        public async Task<IActionResult> AdicionarHabilidade(int idPersonagem, [FromBody] HabilidadeFormItem model)
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> AdicionarHabilidade(int idPersonagem, [FromBody] HabilidadeFormItem? model)
         {
-            if (idPersonagem <= 0 || string.IsNullOrEmpty(model.Habilidade))
+            if (idPersonagem <= 0 || model == null || string.IsNullOrWhiteSpace(model.Habilidade))
                 return BadRequest("Dados inválidos ou Personagem não salvo.");
 
             try
             {
+                var accessDenied = await EnsureCharacterAccessAsync(idPersonagem);
+                if (accessDenied != null)
+                {
+                    return accessDenied;
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
-                    // Chamando a Stored Procedure de Habilidade
                     comando.CommandText = "CALL sp_add_hability(@p_id_personagem, @p_habilidade, @p_custo, @p_alcance, @p_aprimorar, @p_efeito, @p_arma, @p_acao)";
                     comando.CommandType = CommandType.Text;
                     comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
@@ -474,10 +458,8 @@ namespace RPG_Sheet_characters_admin.Controllers
                     if (comando.Connection != null && comando.Connection.State != ConnectionState.Open)
                         await comando.Connection.OpenAsync();
 
-                    // Executa a Procedure
                     await comando.ExecuteNonQueryAsync();
 
-                    // Pega o ID gerado na sessão atual pelo PostgreSQL para devolver ao JavaScript
                     comando.CommandText = "SELECT lastval();";
                     comando.CommandType = CommandType.Text;
                     comando.Parameters.Clear();
@@ -488,19 +470,27 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Erro ao inserir habilidade: {ex.Message}");
+                _logger.LogError(ex, "Erro ao inserir habilidade no personagem {PersonagemId}.", idPersonagem);
+                return StatusCode(500, "Erro ao inserir habilidade.");
             }
         }
 
         [HttpPut]
         [Route("Agentes/EditarItem/{idItem}")]
-        public async Task<IActionResult> EditarItem(int idItem, [FromBody] ItensFormItem model)
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> EditarItem(int idItem, [FromQuery] int idPersonagem, [FromBody] ItensFormItem? model)
         {
-            if (idItem <= 0 || string.IsNullOrEmpty(model.Item))
+            if (idItem <= 0 || idPersonagem <= 0 || model == null || string.IsNullOrWhiteSpace(model.Item))
                 return BadRequest("Dados de edição inválidos.");
 
             try
             {
+                var accessDenied = await EnsureCharacterChildAccessAsync(idPersonagem, idItem, isHability: false);
+                if (accessDenied != null)
+                {
+                    return accessDenied;
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
                     comando.CommandText = "CALL sp_edit_item(@p_id, @p_tipo, @p_item, @p_qtd)";
@@ -522,19 +512,27 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Erro ao atualizar item: {ex.Message}");
+                _logger.LogError(ex, "Erro ao atualizar item {ItemId} do personagem {PersonagemId}.", idItem, idPersonagem);
+                return StatusCode(500, "Erro ao atualizar item.");
             }
         }
 
         [HttpPut]
         [Route("Agentes/EditarHabilidade/{idHabilidade}")]
-        public async Task<IActionResult> EditarHabilidade(int idHabilidade, [FromBody] HabilidadeFormItem model)
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> EditarHabilidade(int idHabilidade, [FromQuery] int idPersonagem, [FromBody] HabilidadeFormItem? model)
         {
-            if (idHabilidade <= 0 || string.IsNullOrEmpty(model.Habilidade))
+            if (idHabilidade <= 0 || idPersonagem <= 0 || model == null || string.IsNullOrWhiteSpace(model.Habilidade))
                 return BadRequest("Dados de edição inválidos.");
 
             try
             {
+                var accessDenied = await EnsureCharacterChildAccessAsync(idPersonagem, idHabilidade, isHability: true);
+                if (accessDenied != null)
+                {
+                    return accessDenied;
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
                     comando.CommandText = "CALL sp_edit_hability(@p_id, @p_habilidade, @p_custo, @p_alcance, @p_aprimorar, @p_efeito, @p_arma, @p_acao)";
@@ -560,19 +558,27 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Erro ao atualizar habilidade: {ex.Message}");
+                _logger.LogError(ex, "Erro ao atualizar habilidade {HabilidadeId} do personagem {PersonagemId}.", idHabilidade, idPersonagem);
+                return StatusCode(500, "Erro ao atualizar habilidade.");
             }
         }
 
         [HttpDelete]
         [Route("Agentes/DeletarItem/{idItem}")]
-        public async Task<IActionResult> DeletarItem(int idItem)
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> DeletarItem(int idItem, [FromQuery] int idPersonagem)
         {
-            if (idItem <= 0)
-                return BadRequest("ID do item inválido.");
+            if (idItem <= 0 || idPersonagem <= 0)
+                return BadRequest("Dados de exclusão inválidos.");
 
             try
             {
+                var accessDenied = await EnsureCharacterChildAccessAsync(idPersonagem, idItem, isHability: false);
+                if (accessDenied != null)
+                {
+                    return accessDenied;
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
                     comando.CommandText = "CALL sp_del_item(@p_id)";
@@ -591,19 +597,27 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Erro ao excluir item: {ex.Message}");
+                _logger.LogError(ex, "Erro ao excluir item {ItemId} do personagem {PersonagemId}.", idItem, idPersonagem);
+                return StatusCode(500, "Erro ao excluir item.");
             }
         }
 
         [HttpDelete]
         [Route("Agentes/DeletarHabilidade/{idHabilidade}")]
-        public async Task<IActionResult> DeletarHabilidade(int idHabilidade)
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> DeletarHabilidade(int idHabilidade, [FromQuery] int idPersonagem)
         {
-            if (idHabilidade <= 0)
-                return BadRequest("ID da habilidade inválido.");
+            if (idHabilidade <= 0 || idPersonagem <= 0)
+                return BadRequest("Dados de exclusão inválidos.");
 
             try
             {
+                var accessDenied = await EnsureCharacterChildAccessAsync(idPersonagem, idHabilidade, isHability: true);
+                if (accessDenied != null)
+                {
+                    return accessDenied;
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
                     comando.CommandText = "CALL sp_del_hability(@p_id)";
@@ -622,23 +636,34 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Erro ao excluir habilidade: {ex.Message}");
+                _logger.LogError(ex, "Erro ao excluir habilidade {HabilidadeId} do personagem {PersonagemId}.", idHabilidade, idPersonagem);
+                return StatusCode(500, "Erro ao excluir habilidade.");
             }
         }
 
         [HttpDelete]
         [Route("Agentes/DeletarAgente/{idPersonagem}")]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Deletar(int idPersonagem)
         {
+            if (idPersonagem <= 0)
+            {
+                return BadRequest("ID do personagem inválido.");
+            }
+
             try
             {
+                var accessDenied = await EnsureCharacterAccessAsync(idPersonagem);
+                if (accessDenied != null)
+                {
+                    return accessDenied;
+                }
+
                 using (var comando = _context.Database.GetDbConnection().CreateCommand())
                 {
                     comando.CommandText = "CALL sp_deletar_personagem(@p_id_personagem)";
                     comando.CommandType = CommandType.Text;
-
-                    comando.Transaction =
-                        _context.Database.CurrentTransaction?.GetDbTransaction();
+                    comando.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
 
                     comando.Parameters.Add(
                         PostgresParamHelper.Create("p_id_personagem", NpgsqlDbType.Integer, idPersonagem)
@@ -660,60 +685,69 @@ namespace RPG_Sheet_characters_admin.Controllers
             }
             catch (Exception ex)
             {
+                _logger.LogError(ex, "Erro ao excluir personagem {PersonagemId} pelo usuário {Usuario}.", idPersonagem, User.Identity?.Name);
                 return StatusCode(
                     StatusCodes.Status500InternalServerError,
-                    $"Erro ao excluir personagem: {ex.Message}"
+                    "Erro ao excluir personagem."
                 );
             }
         }
 
-        private static IEnumerable<JsonElement> GetArray(JsonElement root, string propertyName)
+        private async Task<IActionResult?> EnsureCharacterAccessAsync(int idPersonagem)
         {
-            if (root.TryGetProperty(propertyName, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            using var doc = await CharacterAuthorizationHelper.LoadCharacterJsonAsync(_context, idPersonagem);
+            if (doc == null)
             {
-                return arr.EnumerateArray();
+                return NotFound("Personagem não encontrado.");
             }
-            return Enumerable.Empty<JsonElement>();
+
+            var owner = CharacterAuthorizationHelper.ExtractOwner(doc.RootElement);
+            if (!CharacterAuthorizationHelper.CanAccessCharacter(User, owner))
+            {
+                return Forbid();
+            }
+
+            return null;
+        }
+
+        private async Task<IActionResult?> EnsureCharacterChildAccessAsync(int idPersonagem, int childId, bool isHability)
+        {
+            using var doc = await CharacterAuthorizationHelper.LoadCharacterJsonAsync(_context, idPersonagem);
+            if (doc == null)
+            {
+                return NotFound("Personagem não encontrado.");
+            }
+
+            var owner = CharacterAuthorizationHelper.ExtractOwner(doc.RootElement);
+            if (!CharacterAuthorizationHelper.CanAccessCharacter(User, owner))
+            {
+                return Forbid();
+            }
+
+            var belongs = isHability
+                ? CharacterAuthorizationHelper.ContainsHability(doc.RootElement, childId)
+                : CharacterAuthorizationHelper.ContainsItem(doc.RootElement, childId);
+
+            if (!belongs)
+            {
+                return Forbid();
+            }
+
+            return null;
         }
 
         private static void AddItensFromArray(JsonElement root, string propertyName, List<ItensFormItem> destino)
         {
-            foreach (var el in GetArray(root, propertyName))
+            foreach (var el in CharacterAuthorizationHelper.GetArray(root, propertyName))
             {
                 destino.Add(new ItensFormItem
                 {
-                    Id = GetInt(el, "id_item") ?? 0,
-                    Tipo = GetString(el, "tipo"),
-                    Item = GetString(el, "item"),
-                    Qtd = GetInt(el, "qtd")
+                    Id = CharacterAuthorizationHelper.GetInt(el, "id_item") ?? 0,
+                    Tipo = CharacterAuthorizationHelper.GetString(el, "tipo"),
+                    Item = CharacterAuthorizationHelper.GetString(el, "item"),
+                    Qtd = CharacterAuthorizationHelper.GetInt(el, "qtd")
                 });
             }
         }
-
-        private static string? GetString(JsonElement el, string prop)
-        {
-            if (!el.TryGetProperty(prop, out var val) || val.ValueKind == JsonValueKind.Null || val.ValueKind == JsonValueKind.Undefined)
-                return null;
-            return val.ValueKind == JsonValueKind.String ? val.GetString() : val.ToString();
-        }
-
-        private static int? GetInt(JsonElement el, string prop)
-        {
-            if (!el.TryGetProperty(prop, out var val) || val.ValueKind == JsonValueKind.Null || val.ValueKind == JsonValueKind.Undefined)
-                return null;
-            if (val.ValueKind == JsonValueKind.Number && val.TryGetInt32(out var num))
-                return num;
-            return int.TryParse(val.ToString(), out var parsed) ? parsed : null;
-        }
-
-        private static bool? GetBool(JsonElement el, string prop)
-        {
-            if (!el.TryGetProperty(prop, out var val) || val.ValueKind == JsonValueKind.Null || val.ValueKind == JsonValueKind.Undefined)
-                return null;
-            if (val.ValueKind == JsonValueKind.True) return true;
-            if (val.ValueKind == JsonValueKind.False) return false;
-            return bool.TryParse(val.ToString(), out var parsed) ? parsed : null;
-        }
-
     }
 }

@@ -1,8 +1,8 @@
-﻿
+﻿@using RPG_Sheet_characters_admin.Helpers
 @{
     Layout = null;
-    @model List<CriarFichaModel>
 }
+@model List<CriarFichaModel>
 
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -22,21 +22,30 @@
             <div class="system-title">S.C.A.R.E. // AGENTES REGISTRADOS</div>
             <div class="top-nav">
                 <a class="btn-top" asp-controller="Inserir" asp-action="Create">+ Novo Agente</a>
-                <a class="btn-top btn-logout" asp-controller="Login" asp-action="Login">Desconectar</a>
+                <form asp-controller="Login" asp-action="Logout" method="post" style="display: inline; margin: 0;">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="btn-top btn-logout">Desconectar</button>
+                </form>
             </div>
         </div>
+
+        <div asp-validation-summary="All" style="color:#ff4d4d; margin-bottom: 10px;"></div>
 
         <!-- GRID DE CARTÕES DE IDENTIFICAÇÃO -->
         <div class="agents-grid">
 
             @foreach (var agente in Model)
-            {                
+            {
+                var status = string.IsNullOrWhiteSpace(agente.Status) ? "Ativo" : agente.Status;
+                var patente = string.IsNullOrWhiteSpace(agente.Patente) ? "Carmesim" : agente.Patente;
+                var statusClass = status.Replace(" ", "-").Replace("ã", "a");
+                var patenteClass = patente.Replace("Í", "I");
+
                 <a asp-controller="Agentes" asp-action="Agente" asp-route-id="@agente.Id" class="id-card">
-                    <div class="panel-title status-@(agente.Status.Replace(" ", "-").Replace("ã", "a"))">STATUS: @agente.Status</div>
+                    <div class="panel-title status-@statusClass">STATUS: @status</div>
                     <div class="cyber-panel-bg"><div class="inner-line"></div></div>
                     <div class="id-card-content">
-                        <img src="@(agente.Image_Data != null && agente.Image_Data.Length > 0 ? $"data:image/jpeg;base64,{Convert.ToBase64String(agente.Image_Data)}"
-                                : "/img/Gamma_Future_Simbolo.png")" class="id-photo" alt="@agente.Nome">
+                        <img src="@ImageValidationHelper.ToDataUrl(agente.Image_Data)" class="id-photo" alt="@agente.Nome">
                         <div class="id-details">
                             <div class="data-field">
                                 <span class="data-label">Identificação Visual</span>
@@ -48,7 +57,7 @@
                             </div>
                             <div class="data-field">
                                 <span class="data-label">Patente</span>
-                                <span class="data-value patente-@agente.Patente.Replace("Í", "I")">@agente.Patente</span>
+                                <span class="data-value patente-@patenteClass">@patente</span>
                             </div>
                             <div class="barcode"></div>
                         </div>
