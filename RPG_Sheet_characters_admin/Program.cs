@@ -51,6 +51,10 @@ builder.Services.AddRateLimiter(options =>
 
 // Banco de dados
 var rawConnectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(rawConnectionString))
+{
+    rawConnectionString = Environment.GetEnvironmentVariable("DATABASE_URL");
+}
 
 if (string.IsNullOrWhiteSpace(rawConnectionString))
 {
@@ -86,13 +90,6 @@ builder.Services
 
 var app = builder.Build();
 
-// Pipeline
-if (!app.Environment.IsDevelopment())
-{
-    app.UseExceptionHandler("/Login/Error");
-    app.UseHsts();
-}
-
 var forwardedHeadersOptions = new ForwardedHeadersOptions
 {
     ForwardedHeaders =
@@ -102,6 +99,13 @@ var forwardedHeadersOptions = new ForwardedHeadersOptions
 forwardedHeadersOptions.KnownNetworks.Clear();
 forwardedHeadersOptions.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeadersOptions);
+
+// Pipeline
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Login/Error");
+    app.UseHsts();
+}
 
 if (app.Environment.IsDevelopment())
 {
@@ -144,6 +148,8 @@ app.Run();
 
 static string NormalizePostgresConnectionString(string rawConnectionString)
 {
+    rawConnectionString = rawConnectionString.Trim();
+
     if (rawConnectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) ||
         rawConnectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
     {
@@ -160,7 +166,8 @@ static string NormalizePostgresConnectionString(string rawConnectionString)
             Database = database,
             Username = username,
             Password = password,
-            SslMode = SslMode.Require
+            // Usa Prefer quando sslmode não é informado: negocia TLS quando suportado (externo) sem falhar em redes internas sem SSL.
+            SslMode = SslMode.Prefer
         };
 
         var query = QueryHelpers.ParseQuery(uri.Query);
@@ -204,7 +211,7 @@ static string NormalizePostgresConnectionString(string rawConnectionString)
         !string.Equals(csb.Host, "localhost", StringComparison.OrdinalIgnoreCase) &&
         csb.Host != "127.0.0.1")
     {
-        csb.SslMode = SslMode.Require;
+        csb.SslMode = SslMode.Prefer;
     }
 
     return csb.ConnectionString;

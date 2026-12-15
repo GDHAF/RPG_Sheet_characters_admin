@@ -40,40 +40,47 @@ namespace RPG_Sheet_characters_admin.Controllers
         {
             if (!ModelState.IsValid) return View(model);
 
-            var user = await _context.Usuarios.FirstOrDefaultAsync(u => u.Usuario == model.Usuario);
-
-            var senhaok = user != null && _hasher.VerifyHashedPassword(user, user.Senha, model.Senha) != PasswordVerificationResult.Failed;
-
-            if (!senhaok)
+            try
             {
-                ModelState.AddModelError(string.Empty, "Usuário ou senha inválidos.");
+                var user = await _context.Usuarios.FirstOrDefaultAsync(u => u.Usuario == model.Usuario);
+
+                if (user == null || !VerifyPasswordSafely(user, model.Senha))
+                {
+                    ModelState.AddModelError(string.Empty, "Usuário ou senha inválidos.");
+                    return View(model);
+                }
+
+                var role = string.Equals(user.Tipo?.Trim(), CharacterAuthorizationHelper.RoleMestre, StringComparison.OrdinalIgnoreCase)
+                    ? CharacterAuthorizationHelper.RoleMestre
+                    : CharacterAuthorizationHelper.RoleJogador;
+
+                var claims = new List<Claim>
+                {
+                    new(ClaimTypes.Name, user.Usuario),
+                    new(ClaimTypes.Email, user.Email ?? string.Empty),
+                    new(ClaimTypes.Role, role)
+                };
+
+                var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+                var authProperties = new AuthenticationProperties
+                {
+                    IsPersistent = false,
+                    ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8)
+                };
+
+                await HttpContext.SignInAsync(
+                    CookieAuthenticationDefaults.AuthenticationScheme,
+                    new ClaimsPrincipal(identity),
+                    authProperties);
+
+                return RedirectToAction("Listagem", "Agentes");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Erro ao autenticar o usuário {Usuario}.", model.Usuario);
+                ModelState.AddModelError(string.Empty, "Não foi possível realizar o login no momento. Tente novamente.");
                 return View(model);
             }
-
-            var role = string.Equals(user!.Tipo?.Trim(), CharacterAuthorizationHelper.RoleMestre, StringComparison.OrdinalIgnoreCase)
-                ? CharacterAuthorizationHelper.RoleMestre
-                : CharacterAuthorizationHelper.RoleJogador;
-
-            var claims = new List<Claim>
-            {
-                new(ClaimTypes.Name, user.Usuario),
-                new(ClaimTypes.Email, user.Email),
-                new(ClaimTypes.Role, role)
-            };
-
-            var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-            var authProperties = new AuthenticationProperties
-            {
-                IsPersistent = false,
-                ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8)
-            };
-
-            await HttpContext.SignInAsync(
-                CookieAuthenticationDefaults.AuthenticationScheme,
-                new ClaimsPrincipal(identity),
-                authProperties);
-
-            return RedirectToAction("Listagem", "Agentes");
         }
 
         [HttpPost]
@@ -88,26 +95,26 @@ namespace RPG_Sheet_characters_admin.Controllers
                 return View("Login", new LoginModel());
             }
 
-            var exist = await _context.Usuarios.AnyAsync(u => u.Usuario == model.Usuario || u.Email == model.Email);
-
-            if (exist)
-            {
-                ModelState.AddModelError(string.Empty, "Usuário ou e-mail já cadastrado.");
-                ViewBag.ShowRegister = true;
-                return View("Login", new LoginModel());
-            }
-
-            var senhaHash = _hasher.HashPassword(null!, model.Senha);
-
-            var parametros = new[]
-            {
-                PostgresParamHelper.Create("p_email", NpgsqlDbType.Varchar, model.Email),
-                PostgresParamHelper.Create("p_senha", NpgsqlDbType.Varchar, senhaHash),
-                PostgresParamHelper.Create("p_usuario", NpgsqlDbType.Varchar, model.Usuario)
-            };
-
             try
             {
+                var exist = await _context.Usuarios.AnyAsync(u => u.Usuario == model.Usuario || u.Email == model.Email);
+
+                if (exist)
+                {
+                    ModelState.AddModelError(string.Empty, "Usuário ou e-mail já cadastrado.");
+                    ViewBag.ShowRegister = true;
+                    return View("Login", new LoginModel());
+                }
+
+                var senhaHash = _hasher.HashPassword(null!, model.Senha);
+
+                var parametros = new[]
+                {
+                    PostgresParamHelper.Create("p_email", NpgsqlDbType.Varchar, model.Email),
+                    PostgresParamHelper.Create("p_senha", NpgsqlDbType.Varchar, senhaHash),
+                    PostgresParamHelper.Create("p_usuario", NpgsqlDbType.Varchar, model.Usuario)
+                };
+
                 await _context.Database.ExecuteSqlRawAsync(
                     "CALL sp_signup(@p_email, @p_senha, @p_usuario)", parametros
                 );
@@ -122,6 +129,25 @@ namespace RPG_Sheet_characters_admin.Controllers
                 ModelState.AddModelError(string.Empty, "Não foi possível concluir o alistamento. Tente novamente.");
                 ViewBag.ShowRegister = true;
                 return View("Login", new LoginModel());
+            }
+        }
+
+        private bool VerifyPasswordSafely(UsuarioModel user, string providedPassword)
+        {
+            if (string.IsNullOrWhiteSpace(user.Senha))
+            {
+                return false;
+            }
+
+            try
+            {
+                return _hasher.VerifyHashedPassword(user, user.Senha, providedPassword) != PasswordVerificationResult.Failed;
+            }
+            catch (FormatException ex)
+            {
+                // Evita HTTP 500 caso haja registro legado com hash fora do formato Identity.
+                _logger.LogWarning(ex, "Formato de hash de senha inválido para o usuário {Usuario}.", user.Usuario);
+                return false;
             }
         }
 
